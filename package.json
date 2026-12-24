@@ -41,8 +41,7 @@
       "main": "electron/main.cjs"
     },
     "toolsets": {
-      "winCodeSign": "1.1.0",
-      "wine": "1.0.1"
+      "winCodeSign": "1.1.0"
     },
     "win": {
       "icon": "build/icon.ico",

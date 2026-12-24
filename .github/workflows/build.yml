@@ -41,8 +41,23 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Install Wine
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends wine xvfb
+          if ! command -v wine >/dev/null 2>&1; then
+            if command -v wine64 >/dev/null 2>&1; then
+              sudo ln -sf "$(command -v wine64)" /usr/local/bin/wine
+            else
+              sudo ln -sf /usr/lib/wine/wine64 /usr/local/bin/wine
+            fi
+          fi
+          wine --version
+
       - name: Build Windows app
-        run: npm run desktop:build
+        env:
+          WINEDEBUG: -all
+        run: xvfb-run -a npm run desktop:build
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
