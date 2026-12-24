@@ -13,6 +13,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useLibraryStore } from '@/stores/library'
 import { useUiStore } from '@/stores/ui'
 import { useLogStore } from '@/stores/log'
+import { useRepoScopeStore } from '@/stores/repoScope'
 import { useFavoriteActions } from '@/composables/useFavoriteActions'
 import { openExternalUrl } from '@/platform/files'
 import MarkdownView from '@/components/common/MarkdownView.vue'
@@ -35,11 +36,23 @@ const settingsStore = useSettingsStore()
 const library = useLibraryStore()
 const ui = useUiStore()
 const logStore = useLogStore()
+const repoScope = useRepoScopeStore()
 const { toggleFavorite } = useFavoriteActions()
 
 const owner = computed(() => String(route.params.owner ?? ''))
 const repoName = computed(() => String(route.params.repo ?? ''))
 const fullName = computed(() => `${owner.value}/${repoName.value}`)
+
+// 从仓库列表/收藏/工作台进入某个仓库后，同步为 Issue / Pull Request / Release 模块的共享仓库
+watch(
+  () => [accountStore.currentAccountId, fullName.value] as const,
+  ([accountId, name]) => {
+    if (accountId && owner.value && repoName.value && name.includes('/')) {
+      if (repoScope.selected(accountId) !== name) repoScope.select(accountId, name)
+    }
+  },
+  { immediate: true },
+)
 
 const repo = ref<Repo | null>(null)
 const loading = ref(false)
@@ -183,6 +196,7 @@ function ttlMs(): number {
 async function onRepoDeleted() {
   const accountId = accountStore.currentAccountId
   if (accountId) {
+    if (repoScope.selected(accountId) === fullName.value) repoScope.clear(accountId)
     try {
       await library.removeFavorite(accountId, fullName.value)
     } catch {
