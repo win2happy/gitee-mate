@@ -166,6 +166,11 @@ export const useSettingsStore = defineStore('settings', {
       root.dataset.fontSize = this.settings.fontSize
       root.classList.toggle('privacy-mode', this.settings.privacyMode)
       root.style.colorScheme = theme
+      try {
+        window.giteeMateAndroid?.setSystemBars?.(theme === 'dark')
+      } catch {
+        // 非 Android 环境或旧版本壳忽略
+      }
     },
     applyLocale() {
       ;(i18n.global.locale as unknown as { value: string }).value = this.settings.locale

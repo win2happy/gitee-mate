@@ -4,10 +4,14 @@ import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.view.View
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
@@ -106,10 +110,41 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        applySystemBars(systemDark)
+
         if (savedInstanceState == null) {
             webView.loadUrl("${ASSET_BASE_URL}www/index.html")
         } else {
             webView.restoreState(savedInstanceState)
+        }
+    }
+
+    /** 让状态栏/刘海区域与导航栏颜色跟随应用主题（浅色 #FFFFFF / 深色 #171A20） */
+    fun applySystemBars(dark: Boolean) {
+        runOnUiThread {
+            val color = Color.parseColor(if (dark) "#171A20" else "#FFFFFF")
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
+            @Suppress("DEPRECATION")
+            window.statusBarColor = color
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = color
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val controller = window.insetsController
+                val lightFlags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                controller?.setSystemBarsAppearance(if (dark) 0 else lightFlags, lightFlags)
+            } else {
+                @Suppress("DEPRECATION")
+                var flags = window.decorView.systemUiVisibility
+                flags = if (dark) {
+                    flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv() and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+                } else {
+                    flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                }
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = flags
+            }
         }
     }
 

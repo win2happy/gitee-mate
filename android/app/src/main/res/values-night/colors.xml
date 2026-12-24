@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="gm_window_bg">#101216</color>
+    <color name="gm_status_bar">#171A20</color>
+</resources>

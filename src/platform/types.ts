@@ -114,6 +114,7 @@ export interface AndroidBridge {
   isRooted(): boolean
   isDebugging(): boolean
   setSecureFlag(enabled: boolean): void
+  setSystemBars?(dark: boolean): void
   shareText(text: string): void
   shareFile(path: string, mime: string): boolean
   openFile(path: string): boolean

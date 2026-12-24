@@ -109,6 +109,11 @@ class AndroidJSBridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
+    fun setSystemBars(dark: Boolean) {
+        activity.applySystemBars(dark)
+    }
+
+    @JavascriptInterface
     fun shareText(text: String) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
