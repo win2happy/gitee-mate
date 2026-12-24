@@ -18,6 +18,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.webkit.WebViewAssetLoader
 
 /**
  * Android 端为受限 WebView 壳：只加载打包在 assets/www 内的前端资源，
@@ -28,6 +29,14 @@ class MainActivity : AppCompatActivity() {
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
+    // 通过 https://appassets.androidplatform.net/assets/ 提供内置静态资源，
+    // 避免 file:// 下 ES Module 被 CORS 拦截导致白屏，同时获得安全上下文（crypto/IndexedDB 等）。
+    private val assetLoader by lazy {
+        WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,9 +62,18 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(AndroidJSBridge(this), "giteeMateAndroid")
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): android.webkit.WebResourceResponse? {
+                val url = request?.url ?: return null
+                return assetLoader.shouldInterceptRequest(url)
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString() ?: return false
                 return when {
+                    url.startsWith(ASSET_BASE_URL) -> false
                     url.startsWith("file:///android_asset/") -> false
                     url.startsWith("https://") || url.startsWith("http://") -> {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -85,10 +103,14 @@ class MainActivity : AppCompatActivity() {
         })
 
         if (savedInstanceState == null) {
-            webView.loadUrl("file:///android_asset/www/index.html")
+            webView.loadUrl("${ASSET_BASE_URL}www/index.html")
         } else {
             webView.restoreState(savedInstanceState)
         }
+    }
+
+    companion object {
+        private const val ASSET_BASE_URL = "https://appassets.androidplatform.net/assets/"
     }
 
     fun applySecureFlag(enabled: Boolean) {
