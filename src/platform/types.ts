@@ -115,10 +115,15 @@ export interface AndroidBridge {
   isDebugging(): boolean
   setSecureFlag(enabled: boolean): void
   shareText(text: string): void
-  shareFile(path: string, mime: string): void
-  openFile(path: string): void
+  shareFile(path: string, mime: string): boolean
+  openFile(path: string): boolean
   requestNotificationPermission?(): void
   getDownloadDir(): string
+  openDownloadDir?(): boolean
+  beginDownloadFile?(id: string, fileName: string, mimeType: string): string
+  writeDownloadChunk?(id: string, base64: string): boolean
+  finishDownloadFile?(id: string): string
+  cancelDownloadFile?(id: string): void
   chooseDirectory?(): Promise<string | null>
 }
 

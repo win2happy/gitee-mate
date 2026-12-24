@@ -2,5 +2,6 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <external-files-path name="downloads" path="Download/" />
     <external-files-path name="files" path="." />
+    <external-path name="public_downloads" path="Download/" />
     <cache-path name="cache" path="." />
 </paths>

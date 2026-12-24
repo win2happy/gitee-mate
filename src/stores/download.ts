@@ -450,21 +450,58 @@ export const useDownloadStore = defineStore('download', {
       }
       this.pump()
     },
-    async openFolder(task: DownloadTask): Promise<void> {
+    async openDownloadDir(): Promise<void> {
+      const ui = useUiStore()
       const bridge = desktopBridge()
-      if (!bridge) {
-        useUiStore().info(t('download.webOpenFolderHint'))
+      if (bridge) {
+        try {
+          const settings = useSettingsStore()
+          const dir = (settings.settings.downloadDir || (await getDefaultDownloadDir())).replace(/[\\/]+$/, '')
+          if (!dir) {
+            ui.info(t('download.openDirFailed'))
+            return
+          }
+          const result = await bridge.openPath(dir)
+          if (result) ui.error(result)
+        } catch (error) {
+          ui.error(error instanceof Error ? error.message : t('download.openDirFailed'))
+        }
         return
       }
-      try {
-        await bridge.showItemInFolder(task.targetPath)
-      } catch (error) {
-        useUiStore().error(error instanceof Error ? error.message : t('download.openFileFailed'))
+      const android = typeof window !== 'undefined' ? window.giteeMateAndroid : undefined
+      if (android?.openDownloadDir) {
+        try {
+          if (android.openDownloadDir()) return
+        } catch {
+          // fall through
+        }
+        const path = android.getDownloadDir?.() || ''
+        ui.info(path ? t('download.downloadDirPath', { path }) : t('download.openDirFailed'))
+        return
       }
+      ui.info(t('download.webOpenFolderHint'))
+    },
+    async openFolder(task: DownloadTask): Promise<void> {
+      const bridge = desktopBridge()
+      if (bridge) {
+        try {
+          await bridge.showItemInFolder(task.targetPath)
+        } catch (error) {
+          useUiStore().error(error instanceof Error ? error.message : t('download.openFileFailed'))
+        }
+        return
+      }
+      const android = typeof window !== 'undefined' ? window.giteeMateAndroid : undefined
+      if (android?.openDownloadDir) {
+        await this.openDownloadDir()
+        return
+      }
+      useUiStore().info(t('download.webOpenFolderHint'))
     },
     async openFile(task: DownloadTask): Promise<void> {
       const bridge = desktopBridge()
-      if (!bridge) {
+      const android = typeof window !== 'undefined' ? window.giteeMateAndroid : undefined
+      if (!bridge && !android) {
         useUiStore().info(t('download.webOpenFolderHint'))
         return
       }
@@ -479,9 +516,18 @@ export const useDownloadStore = defineStore('download', {
           return
         }
       }
+      if (bridge) {
+        try {
+          const result = await bridge.openPath(task.targetPath)
+          if (result) useUiStore().error(result)
+        } catch (error) {
+          useUiStore().error(error instanceof Error ? error.message : t('download.openFileFailed'))
+        }
+        return
+      }
       try {
-        const result = await bridge.openPath(task.targetPath)
-        if (result) useUiStore().error(result)
+        const opened = android!.openFile(task.targetPath)
+        if (opened === false) useUiStore().error(t('download.fileMissingHint'))
       } catch (error) {
         useUiStore().error(error instanceof Error ? error.message : t('download.openFileFailed'))
       }
@@ -494,7 +540,12 @@ export const useDownloadStore = defineStore('download', {
       }
       const android = typeof window !== 'undefined' ? window.giteeMateAndroid : undefined
       if (android) {
-        android.shareFile(task.targetPath, task.contentType || 'application/octet-stream')
+        try {
+          const shared = android.shareFile(task.targetPath, task.contentType || 'application/octet-stream')
+          if (shared === false) useUiStore().error(t('download.fileMissingHint'))
+        } catch (error) {
+          useUiStore().error(error instanceof Error ? error.message : t('download.openFileFailed'))
+        }
       } else {
         useUiStore().info(t('download.webOpenFolderHint'))
       }

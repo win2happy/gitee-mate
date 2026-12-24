@@ -1,5 +1,5 @@
 import type { DownloadProgressEvent, DownloadRequest, DownloadTask } from '@/shared/types'
-import { desktopBridge, isAndroid } from './types'
+import { androidBridge, desktopBridge, isAndroid } from './types'
 import { sanitizeFileName } from '@/shared/redact'
 
 export interface DownloadHandlers {
@@ -51,6 +51,18 @@ function defaultFileName(url: string, fallback = 'download.bin'): string {
   }
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize)
+    let part = ''
+    for (let j = 0; j < slice.length; j++) part += String.fromCharCode(slice[j])
+    binary += part
+  }
+  return btoa(binary)
+}
+
 function triggerBlobDownload(blob: Blob, fileName: string): void {
   const blobUrl = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
@@ -78,6 +90,18 @@ async function startWebDownload(payload: StartDownloadPayload, handlers: Downloa
   let lastTick = startedAt
   let lastBytes = 0
   let speed = 0
+  const android = androidBridge()
+  const canNativeSave = !!(android?.beginDownloadFile && android.writeDownloadChunk && android.finishDownloadFile)
+  let nativeStarted = false
+  const abortNative = () => {
+    if (!nativeStarted) return
+    nativeStarted = false
+    try {
+      android?.cancelDownloadFile?.(payload.id)
+    } catch {
+      // ignore
+    }
+  }
   try {
     const authed = buildAuthenticatedDownloadUrl(payload.url, payload.auth)
     const response = await fetch(authed.url, {
@@ -97,10 +121,44 @@ async function startWebDownload(payload: StartDownloadPayload, handlers: Downloa
     const fileName = sanitizeFileName(payload.fileName || extractFileName(response.headers.get('content-disposition')) || defaultFileName(payload.url))
     const supportsRange = (response.headers.get('accept-ranges') ?? '').toLowerCase() === 'bytes' || response.status === 206
     handlers.onProgress?.({ id: payload.id, downloadedBytes: 0, totalBytes, status: 'downloading', contentType, supportsRange })
+    if (canNativeSave) {
+      const startedPath = android!.beginDownloadFile!(payload.id, fileName, contentType ?? 'application/octet-stream')
+      if (!startedPath) {
+        handlers.onError?.({
+          id: payload.id,
+          downloadedBytes: 0,
+          totalBytes,
+          status: 'failed',
+          errorCode: 'STORAGE_ERROR',
+          errorMessage: '无法在下载目录创建文件',
+        })
+        return
+      }
+      nativeStarted = true
+    }
+    const finishNative = (): string | null => {
+      const finalPath = android?.finishDownloadFile?.(payload.id) || ''
+      nativeStarted = false
+      if (!finalPath) return null
+      return finalPath
+    }
     if (!response.body) {
       const blob = await response.blob()
       downloadedBytes = blob.size
       totalBytes = blob.size
+      if (nativeStarted) {
+        const buffer = new Uint8Array(await blob.arrayBuffer())
+        const partSize = 256 * 1024
+        for (let i = 0; i < buffer.length; i += partSize) {
+          const part = buffer.subarray(i, i + partSize)
+          if (!android!.writeDownloadChunk!(payload.id, bytesToBase64(part))) throw new Error('保存文件失败')
+        }
+        const finalPath = finishNative()
+        if (!finalPath) throw new Error('保存文件失败')
+        webDownloaded.add(payload.id)
+        handlers.onDone?.({ id: payload.id, downloadedBytes, totalBytes, status: 'success', path: finalPath, contentType, supportsRange })
+        return
+      }
       triggerBlobDownload(blob, fileName)
       webDownloaded.add(payload.id)
       handlers.onDone?.({ id: payload.id, downloadedBytes, totalBytes, status: 'success', path: fileName, contentType, supportsRange })
@@ -112,7 +170,11 @@ async function startWebDownload(payload: StartDownloadPayload, handlers: Downloa
       const { done, value } = await reader.read()
       if (done) break
       if (value) {
-        chunks.push(value)
+        if (nativeStarted) {
+          if (!android!.writeDownloadChunk!(payload.id, bytesToBase64(value))) throw new Error('保存文件失败')
+        } else {
+          chunks.push(value)
+        }
         downloadedBytes += value.length
         const now = Date.now()
         if (now - lastTick >= 400) {
@@ -132,6 +194,21 @@ async function startWebDownload(payload: StartDownloadPayload, handlers: Downloa
         }
       }
     }
+    if (nativeStarted) {
+      const finalPath = finishNative()
+      if (!finalPath) throw new Error('保存文件失败')
+      webDownloaded.add(payload.id)
+      handlers.onDone?.({
+        id: payload.id,
+        downloadedBytes,
+        totalBytes: totalBytes ?? downloadedBytes,
+        status: 'success',
+        path: finalPath,
+        contentType,
+        supportsRange,
+      })
+      return
+    }
     const blob = new Blob(chunks as BlobPart[], { type: contentType ?? 'application/octet-stream' })
     triggerBlobDownload(blob, fileName)
     webDownloaded.add(payload.id)
@@ -145,6 +222,7 @@ async function startWebDownload(payload: StartDownloadPayload, handlers: Downloa
       supportsRange,
     })
   } catch (error) {
+    abortNative()
     if ((error as { name?: string })?.name === 'AbortError') {
       handlers.onPaused?.({ id: payload.id, downloadedBytes, totalBytes, status: 'canceled', errorCode: 'CANCELLED', errorMessage: 'canceled' })
     } else {
@@ -158,6 +236,7 @@ async function startWebDownload(payload: StartDownloadPayload, handlers: Downloa
       })
     }
   } finally {
+    abortNative()
     webControllers.delete(payload.id)
   }
 }

@@ -5,6 +5,7 @@ import type { DownloadTask } from '@/shared/types'
 import { formatBytes, formatEta } from '@/shared/format'
 import { useDownloadStore } from '@/stores/download'
 import { useUiStore } from '@/stores/ui'
+import { isAndroid as isAndroidPlatform } from '@/platform/types'
 
 defineEmits<{ (e: 'close'): void }>()
 
@@ -101,8 +102,13 @@ async function handleRetry(task: DownloadTask) {
       </div>
     </div>
 
-    <div class="gm-small gm-tertiary" style="line-height: 1.5">
-      {{ isDesktop() ? t('download.desktopSaveHint') : t('download.browserSaveHint') }}
+    <div class="gm-flex-between" style="gap: 8px; align-items: center">
+      <div class="gm-small gm-tertiary" style="line-height: 1.5; flex: 1; min-width: 0">
+        {{ isDesktop() ? t('download.desktopSaveHint') : isAndroidPlatform() ? t('download.androidSaveHint') : t('download.browserSaveHint') }}
+      </div>
+      <el-button v-if="isDesktop() || isAndroidPlatform()" size="small" @click="store.openDownloadDir()">
+        <el-icon><FolderOpened /></el-icon><span>{{ t('download.openDownloadDir') }}</span>
+      </el-button>
     </div>
 
     <div v-if="!tasks.length" class="gm-empty" style="flex: 1; display: flex; flex-direction: column; justify-content: center">
@@ -143,10 +149,10 @@ async function handleRetry(task: DownloadTask) {
           <div>{{ t('download.fileName') }}：{{ task.fileName }}</div>
           <div :title="task.targetPath">{{ t('download.targetPath') }}：{{ task.targetPath }}</div>
           <div v-if="task.status === 'success' && task.checksum">{{ t('download.checksum') }}：<span class="gm-mono">{{ task.checksum.slice(0, 16) }}…</span></div>
-          <div v-if="task.status === 'success'">
-            <el-button v-if="isDesktop()" link size="small" @click="store.openFolder(task)">{{ t('download.openFolder') }}</el-button>
-            <el-button v-if="isDesktop()" link size="small" @click="store.openFile(task)">{{ t('download.openFile') }}</el-button>
-            <el-button v-if="!isDesktop()" link size="small" @click="store.shareTask(task)">{{ t('download.share') }}</el-button>
+          <div v-if="task.status === 'success'" class="gm-flex-wrap gm-flex" style="gap: 0 8px">
+            <el-button v-if="isDesktop() || isAndroidPlatform()" link size="small" @click="store.openFolder(task)">{{ t('download.openFolder') }}</el-button>
+            <el-button v-if="isDesktop() || isAndroidPlatform()" link size="small" @click="store.openFile(task)">{{ t('download.openFile') }}</el-button>
+            <el-button v-if="isAndroidPlatform()" link size="small" @click="store.shareTask(task)">{{ t('download.share') }}</el-button>
           </div>
           <div v-if="task.status === 'failed'" style="color: var(--gm-danger); margin-top: 4px">
             {{ t('download.error') }}：{{ task.errorMessage || task.errorCode }}

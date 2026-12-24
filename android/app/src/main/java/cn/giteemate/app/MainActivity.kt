@@ -94,7 +94,11 @@ class MainActivity : AppCompatActivity() {
                 if (!cookies.isNullOrBlank()) request.addRequestHeader("cookie", cookies)
                 val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
                 request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                request.setDestinationInExternalFilesDir(this@MainActivity, Environment.DIRECTORY_DOWNLOADS, fileName)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                } else {
+                    request.setDestinationInExternalFilesDir(this@MainActivity, Environment.DIRECTORY_DOWNLOADS, fileName)
+                }
                 val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                 manager.enqueue(request)
             } catch (_: Exception) {
