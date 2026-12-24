@@ -26,22 +26,30 @@ const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview((full) =
   })
 })
 
-/** 窄屏下按容器宽度缩放文档页面，避免大页面横向溢出 */
+/** 按容器可用宽度等比缩放文档页面，避免手机端页面溢出导致左侧截断或右侧留白 */
 function fitDocxZoom() {
   const el = containerRef.value
   if (!el) return
+  const sections = Array.from(el.querySelectorAll<HTMLElement>('.docx-wrapper > section.docx'))
+  if (!sections.length) return
+  // 先清除旧缩放并测量文档页面原始宽度（zoom 必须作用在 section 上，不能作用在 flex 包装层上）
+  for (const section of sections) section.style.zoom = ''
+  const elStyle = getComputedStyle(el)
   const wrapper = el.querySelector<HTMLElement>('.docx-wrapper')
-  const section = el.querySelector<HTMLElement>('.docx-wrapper > section.docx')
-  if (!wrapper || !section) return
-  wrapper.style.zoom = ''
-  const available = el.clientWidth - 16
-  const natural = section.offsetWidth
-  const ratio = available > 0 ? available / natural : 1
-  if (ratio < 0.75) {
-    // 手机等极窄宽度下不强行缩小到难以阅读，保持原尺寸由容器横向滚动
-    wrapper.style.zoom = ''
-  } else if (natural > available + 2) {
-    wrapper.style.zoom = String(Math.max(0.3, ratio))
+  const wrapperStyle = wrapper ? getComputedStyle(wrapper) : null
+  const paddingX =
+    (parseFloat(elStyle.paddingLeft) || 0) +
+    (parseFloat(elStyle.paddingRight) || 0) +
+    (parseFloat(wrapperStyle?.paddingLeft ?? '0') || 0) +
+    (parseFloat(wrapperStyle?.paddingRight ?? '0') || 0)
+  const available = el.clientWidth - paddingX
+  let natural = 0
+  for (const section of sections) natural = Math.max(natural, section.offsetWidth)
+  if (available <= 0 || natural <= 0) return
+  const ratio = Math.min(1, available / natural)
+  if (ratio < 0.999) {
+    const zoom = Math.max(0.2, ratio)
+    for (const section of sections) section.style.zoom = String(zoom)
   }
 }
 
@@ -75,12 +83,16 @@ async function render() {
       ignoreLastRenderedPageBreak: true,
     })
     if (run !== seq) return
-    fitDocxZoom()
   } catch (err) {
     if (run !== seq) return
     error.value = err instanceof Error ? err.message : String(err)
   } finally {
     if (run === seq) loading.value = false
+  }
+  // 必须等待容器结束 display:none（is-loading）后再测量宽度，否则 clientWidth 为 0 无法缩放
+  if (run === seq && !error.value) {
+    await nextTick()
+    if (run === seq) fitDocxZoom()
   }
 }
 
@@ -187,11 +199,12 @@ watch(
   padding: 0 !important;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  /* 用 section 的左右 auto margin 居中；溢出时 auto margin 归零，避免左侧被裁切且无法滚回 */
+  align-items: flex-start;
   gap: 12px;
 }
 .gm-docx-body :deep(.docx-wrapper > section.docx) {
-  margin: 0 !important;
+  margin: 0 auto !important;
   box-shadow: var(--gm-shadow);
   flex: none;
 }
