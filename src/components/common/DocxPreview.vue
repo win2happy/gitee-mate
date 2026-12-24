@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { renderAsync } from 'docx-preview'
+import { FullScreen, Close } from '@element-plus/icons-vue'
+import { useFullscreenPreview } from '@/composables/useFullscreenPreview'
 
 /**
  * Word（.docx）本地预览：docx-preview 解析 OOXML 并在容器内渲染分页文档，
@@ -15,6 +17,11 @@ const loading = ref(true)
 const error = ref('')
 let seq = 0
 let resizeTimer: ReturnType<typeof setTimeout> | undefined
+
+/** 全屏预览：铺满视口后按新的容器宽度重新计算页面缩放 */
+const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview(() => {
+  void nextTick(() => fitDocxZoom())
+})
 
 /** 窄屏下按容器宽度缩放文档页面，避免大页面横向溢出 */
 function fitDocxZoom() {
@@ -95,7 +102,20 @@ watch(
 </script>
 
 <template>
-  <div class="gm-docx-preview">
+  <div class="gm-docx-preview" :class="{ 'is-fullscreen': isFullscreen }">
+    <div class="gm-docx-toolbar">
+      <span class="gm-small gm-tertiary gm-ellipsis gm-docx-name" :title="filename">{{ filename }}</span>
+      <span class="gm-toolbar-spacer" />
+      <el-button
+        size="small"
+        text
+        :aria-label="isFullscreen ? t('code.exitFullscreen') : t('code.fullscreenPreview')"
+        :title="isFullscreen ? t('code.exitFullscreen') : t('code.fullscreenPreview')"
+        @click="toggleFullscreen"
+      >
+        <el-icon><component :is="isFullscreen ? Close : FullScreen" /></el-icon>
+      </el-button>
+    </div>
     <div v-if="loading && !error" class="gm-small gm-muted gm-docx-status">{{ t('common.loading') }}</div>
     <div v-if="error" class="gm-docx-status">
       <p class="gm-small" style="margin: 0; color: var(--gm-danger)">{{ t('code.previewFailed', { message: error }) }}</p>
@@ -109,6 +129,39 @@ watch(
 .gm-docx-preview {
   position: relative;
   min-width: 0;
+}
+.gm-docx-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--gm-code-border);
+  background: var(--gm-surface);
+}
+.gm-docx-name {
+  max-width: 280px;
+  min-width: 0;
+}
+.gm-docx-preview.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  display: flex;
+  flex-direction: column;
+  background: var(--gm-bg, var(--gm-surface));
+}
+.gm-docx-preview.is-fullscreen .gm-docx-toolbar {
+  flex: none;
+  padding: 8px 14px;
+}
+.gm-docx-preview.is-fullscreen .gm-docx-name {
+  display: inline;
+  max-width: 42vw;
+}
+.gm-docx-preview.is-fullscreen .gm-docx-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
 }
 .gm-docx-status {
   padding: 24px 16px;
@@ -137,9 +190,18 @@ watch(
   flex: none;
 }
 @media (max-width: 640px) {
+  .gm-docx-toolbar {
+    padding: 6px 8px;
+  }
+  .gm-docx-name {
+    display: none;
+  }
   .gm-docx-body {
     max-height: 68vh;
     padding: 4px;
+  }
+  .gm-docx-preview.is-fullscreen .gm-docx-body {
+    max-height: none;
   }
 }
 </style>

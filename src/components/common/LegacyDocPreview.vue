@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { FullScreen, Close } from '@element-plus/icons-vue'
+import { useFullscreenPreview } from '@/composables/useFullscreenPreview'
 import { extractLegacyDoc, type LegacyDocExtractResult } from '@/shared/legacyDoc'
 
 /**
@@ -12,6 +14,7 @@ const { t } = useI18n()
 
 const DocxPreview = defineAsyncComponent(() => import('@/components/common/DocxPreview.vue'))
 
+const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview()
 const loading = ref(true)
 const error = ref('')
 const result = ref<LegacyDocExtractResult | null>(null)
@@ -58,7 +61,7 @@ watch(
 </script>
 
 <template>
-  <div class="gm-legacy-doc-preview">
+  <div class="gm-legacy-doc-preview" :class="{ 'is-fullscreen': isFullscreen }">
     <template v-if="renamedDocx">
       <DocxPreview :blob="blob" :filename="filename" />
     </template>
@@ -67,6 +70,15 @@ watch(
         <span class="gm-small gm-tertiary gm-ellipsis gm-legacy-name" :title="filename">{{ filename }}</span>
         <span class="gm-toolbar-spacer" />
         <span class="gm-chip">{{ t('code.legacyDocBadge') }}</span>
+        <el-button
+          size="small"
+          text
+          :aria-label="isFullscreen ? t('code.exitFullscreen') : t('code.fullscreenPreview')"
+          :title="isFullscreen ? t('code.exitFullscreen') : t('code.fullscreenPreview')"
+          @click="toggleFullscreen"
+        >
+          <el-icon><component :is="isFullscreen ? Close : FullScreen" /></el-icon>
+        </el-button>
       </div>
       <div v-if="loading" class="gm-legacy-status gm-small gm-muted">{{ t('common.loading') }}</div>
       <div v-else-if="error" class="gm-legacy-status">
@@ -87,6 +99,31 @@ watch(
 <style scoped>
 .gm-legacy-doc-preview {
   min-width: 0;
+}
+.gm-legacy-doc-preview.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  display: flex;
+  flex-direction: column;
+  background: var(--gm-bg, var(--gm-surface));
+}
+.gm-legacy-doc-preview.is-fullscreen .gm-legacy-toolbar {
+  flex: none;
+  padding: 8px 14px;
+}
+.gm-legacy-doc-preview.is-fullscreen .gm-legacy-name {
+  display: inline;
+  max-width: 42vw;
+}
+.gm-legacy-doc-preview.is-fullscreen .gm-legacy-hint,
+.gm-legacy-doc-preview.is-fullscreen .gm-legacy-truncated {
+  flex: none;
+}
+.gm-legacy-doc-preview.is-fullscreen .gm-legacy-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
 }
 .gm-legacy-toolbar {
   display: flex;
@@ -137,6 +174,9 @@ watch(
   }
   .gm-legacy-name {
     display: none;
+  }
+  .gm-legacy-doc-preview.is-fullscreen .gm-legacy-body {
+    max-height: none;
   }
   .gm-legacy-body {
     max-height: 64vh;

@@ -490,6 +490,8 @@ export default {
     pdfZoomIn: 'Zoom in',
     pdfZoomOut: 'Zoom out',
     pdfFitWidth: 'Fit width',
+    fullscreenPreview: 'Fullscreen preview',
+    exitFullscreen: 'Exit fullscreen',
     legacyDocBadge: 'Legacy .doc text preview',
     legacyDocHint: 'Text extracted locally from the legacy Word document; complex layout, images and table styling may differ slightly from the original.',
     legacyDocTruncated: 'Long document: only the first {count} characters are shown',

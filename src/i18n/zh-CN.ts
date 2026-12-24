@@ -490,6 +490,8 @@ export default {
     pdfZoomIn: '放大',
     pdfZoomOut: '缩小',
     pdfFitWidth: '适应宽度',
+    fullscreenPreview: '全屏预览',
+    exitFullscreen: '退出全屏',
     legacyDocBadge: '旧版 .doc 文本预览',
     legacyDocHint: '已在本机解析旧版 Word 文档文本；复杂排版、图片与表格样式可能与原文件略有差异。',
     legacyDocTruncated: '文档内容较长，仅显示前 {count} 个字符',

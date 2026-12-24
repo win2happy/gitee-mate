@@ -3,7 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { useI18n } from 'vue-i18n'
 import * as pdfjs from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { ArrowLeft, ArrowRight, ZoomIn, ZoomOut, Refresh } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, ZoomIn, ZoomOut, Refresh, FullScreen, Close } from '@element-plus/icons-vue'
+import { useFullscreenPreview } from '@/composables/useFullscreenPreview'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
@@ -33,6 +34,13 @@ let resizeTimer: ReturnType<typeof setTimeout> | undefined
 
 const canPrev = computed(() => currentPage.value > 1)
 const canNext = computed(() => currentPage.value < pageCount.value)
+
+/** 全屏预览：铺满视口后按新的容器宽度重新渲染画布 */
+const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview(() => {
+  void nextTick(() => {
+    if (doc.value) void renderPage()
+  })
+})
 
 function cancelRender() {
   renderSeq++
@@ -180,7 +188,7 @@ watch(
 </script>
 
 <template>
-  <div class="gm-pdf-preview">
+  <div class="gm-pdf-preview" :class="{ 'is-fullscreen': isFullscreen }">
     <div class="gm-pdf-toolbar">
       <span class="gm-small gm-tertiary gm-ellipsis gm-pdf-name" :title="filename">{{ filename }}</span>
       <span class="gm-toolbar-spacer" />
@@ -203,6 +211,15 @@ watch(
         </el-button>
         <el-button size="small" text :disabled="loading" :aria-label="t('code.pdfFitWidth')" :title="t('code.pdfFitWidth')" @click="fitWidth">
           <el-icon><Refresh /></el-icon>
+        </el-button>
+        <el-button
+          size="small"
+          text
+          :aria-label="isFullscreen ? t('code.exitFullscreen') : t('code.fullscreenPreview')"
+          :title="isFullscreen ? t('code.exitFullscreen') : t('code.fullscreenPreview')"
+          @click="toggleFullscreen"
+        >
+          <el-icon><component :is="isFullscreen ? Close : FullScreen" /></el-icon>
         </el-button>
       </div>
     </div>
@@ -271,6 +288,28 @@ watch(
   background: #fff;
   box-shadow: var(--gm-shadow);
   border-radius: 2px;
+}
+.gm-pdf-preview.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  display: flex;
+  flex-direction: column;
+  background: var(--gm-bg, var(--gm-surface));
+}
+.gm-pdf-preview.is-fullscreen .gm-pdf-toolbar {
+  flex: none;
+  padding: 8px 14px;
+}
+.gm-pdf-preview.is-fullscreen .gm-pdf-name {
+  display: inline;
+  max-width: 42vw;
+}
+.gm-pdf-preview.is-fullscreen .gm-pdf-canvas-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  padding: 12px;
 }
 @media (max-width: 640px) {
   .gm-pdf-toolbar {

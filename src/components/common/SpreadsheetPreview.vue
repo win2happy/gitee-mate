@@ -2,6 +2,8 @@
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import * as XLSX from 'xlsx'
+import { FullScreen, Close } from '@element-plus/icons-vue'
+import { useFullscreenPreview } from '@/composables/useFullscreenPreview'
 
 /**
  * 表格（.xlsx / .xls）本地预览：SheetJS 解析工作簿并渲染为只读表格，
@@ -13,6 +15,7 @@ const { t } = useI18n()
 const MAX_ROWS = 300
 const MAX_COLS = 40
 
+const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview()
 const loading = ref(true)
 const error = ref('')
 const workbook = shallowRef<XLSX.WorkBook | null>(null)
@@ -108,7 +111,7 @@ watch(
 </script>
 
 <template>
-  <div class="gm-sheet-preview">
+  <div class="gm-sheet-preview" :class="{ 'is-fullscreen': isFullscreen }">
     <div v-if="loading" class="gm-sheet-status gm-small gm-muted">{{ t('common.loading') }}</div>
     <div v-else-if="error" class="gm-sheet-status">
       <p class="gm-small" style="margin: 0; color: var(--gm-danger)">{{ t('code.previewFailed', { message: error }) }}</p>
@@ -132,6 +135,15 @@ watch(
         <span v-else class="gm-small gm-tertiary gm-ellipsis" :title="activeSheet">{{ activeSheet }}</span>
         <span class="gm-toolbar-spacer" />
         <span class="gm-small gm-tertiary gm-sheet-meta">{{ t('code.sheetInfo', { rows: sheetData.totalRows, cols: sheetData.totalCols }) }}</span>
+        <el-button
+          size="small"
+          text
+          :aria-label="isFullscreen ? t('code.exitFullscreen') : t('code.fullscreenPreview')"
+          :title="isFullscreen ? t('code.exitFullscreen') : t('code.fullscreenPreview')"
+          @click="toggleFullscreen"
+        >
+          <el-icon><component :is="isFullscreen ? Close : FullScreen" /></el-icon>
+        </el-button>
       </div>
       <div v-if="sheetData.truncated" class="gm-sheet-note gm-small">
         {{ t('code.sheetTruncated', { rows: MAX_ROWS, cols: MAX_COLS }) }}
@@ -160,6 +172,26 @@ watch(
 <style scoped>
 .gm-sheet-preview {
   min-width: 0;
+}
+.gm-sheet-preview.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  display: flex;
+  flex-direction: column;
+  background: var(--gm-bg, var(--gm-surface));
+}
+.gm-sheet-preview.is-fullscreen .gm-sheet-toolbar,
+.gm-sheet-preview.is-fullscreen .gm-sheet-note {
+  flex: none;
+}
+.gm-sheet-preview.is-fullscreen .gm-sheet-toolbar {
+  padding: 8px 14px;
+}
+.gm-sheet-preview.is-fullscreen .gm-sheet-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
 }
 .gm-sheet-status {
   padding: 24px 16px;
@@ -266,6 +298,9 @@ watch(
 @media (max-width: 640px) {
   .gm-sheet-scroll {
     max-height: 66vh;
+  }
+  .gm-sheet-preview.is-fullscreen .gm-sheet-scroll {
+    max-height: none;
   }
   .gm-sheet-toolbar {
     padding: 6px 8px;

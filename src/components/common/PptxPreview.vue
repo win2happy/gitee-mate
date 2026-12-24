@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, FullScreen, Close } from '@element-plus/icons-vue'
+import { useFullscreenPreview } from '@/composables/useFullscreenPreview'
 import { init } from 'pptx-preview'
 import JSZip from 'jszip'
 
@@ -29,6 +30,14 @@ let viewer: ViewerLike | null = null
 let seq = 0
 let resizeTimer: ReturnType<typeof setTimeout> | undefined
 let lastWidth = 0
+const aspectRatio = ref(9 / 16)
+
+/** 全屏预览：按全屏后的可用宽高重新计算幻灯片尺寸并保持当前页 */
+const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview(() => {
+  void nextTick(() => {
+    void render(currentPage.value)
+  })
+})
 
 function destroyViewer() {
   if (viewer) {
@@ -60,8 +69,22 @@ async function detectAspect(buffer: ArrayBuffer): Promise<number> {
 }
 
 function stageWidth(): number {
-  const width = hostRef.value?.clientWidth || 720
-  return Math.max(260, Math.min(960, Math.floor(width)))
+  const ratio = aspectRatio.value || 9 / 16
+  if (isFullscreen.value) {
+    // 全屏时根节点 fixed 铺满视口；直接按根节点与工具栏高度计算可用区域（不受加载态高度折叠影响）
+    const previewEl = hostRef.value?.closest('.gm-pptx-preview') as HTMLElement | null
+    const toolbarEl = previewEl?.querySelector('.gm-pptx-toolbar') as HTMLElement | null
+    const rootWidth = previewEl?.clientWidth || window.innerWidth
+    const rootHeight = previewEl?.clientHeight || window.innerHeight
+    const toolbarHeight = toolbarEl?.offsetHeight || 36
+    const padding = 16
+    const availableWidth = Math.max(200, rootWidth - padding)
+    const availableHeight = Math.max(120, rootHeight - toolbarHeight - padding)
+    const widthLimit = Math.min(2200, availableWidth, Math.floor(availableHeight / ratio))
+    return Math.max(200, widthLimit)
+  }
+  const containerWidth = hostRef.value?.clientWidth || 720
+  return Math.max(260, Math.min(960, Math.floor(containerWidth)))
 }
 
 async function render(keepPage = 1) {
@@ -76,6 +99,7 @@ async function render(keepPage = 1) {
     if (run !== seq) return
     const ratio = await detectAspect(buffer.slice(0))
     if (run !== seq) return
+    aspectRatio.value = ratio
     const width = stageWidth()
     lastWidth = width
     const height = Math.max(120, Math.round(width * ratio))
@@ -135,7 +159,7 @@ watch(
 </script>
 
 <template>
-  <div class="gm-pptx-preview">
+  <div class="gm-pptx-preview" :class="{ 'is-fullscreen': isFullscreen }">
     <div class="gm-pptx-toolbar">
       <span class="gm-small gm-tertiary gm-ellipsis gm-pptx-name" :title="filename">{{ filename }}</span>
       <span class="gm-toolbar-spacer" />
@@ -148,6 +172,15 @@ watch(
           <el-icon><ArrowRight /></el-icon>
         </el-button>
       </div>
+      <el-button
+        size="small"
+        text
+        :aria-label="isFullscreen ? t('code.exitFullscreen') : t('code.fullscreenPreview')"
+        :title="isFullscreen ? t('code.exitFullscreen') : t('code.fullscreenPreview')"
+        @click="toggleFullscreen"
+      >
+        <el-icon><component :is="isFullscreen ? Close : FullScreen" /></el-icon>
+      </el-button>
     </div>
     <div v-if="loading" class="gm-pptx-status gm-small gm-muted">{{ t('common.loading') }}</div>
     <div v-else-if="error" class="gm-pptx-status">
@@ -219,6 +252,42 @@ watch(
 .gm-pptx-stage :deep(.pptx-preview-wrapper-next),
 .gm-pptx-stage :deep(.pptx-preview-wrapper-pagination) {
   display: none !important;
+}
+.gm-pptx-preview.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  display: flex;
+  flex-direction: column;
+  background: var(--gm-bg, var(--gm-surface));
+}
+.gm-pptx-preview.is-fullscreen .gm-pptx-toolbar {
+  flex: none;
+  padding: 5px 12px;
+  gap: 4px 8px;
+}
+.gm-pptx-preview.is-fullscreen .gm-pptx-name {
+  display: inline;
+  max-width: 42vw;
+}
+.gm-pptx-preview.is-fullscreen .gm-pptx-status {
+  flex: 1 1 auto;
+}
+.gm-pptx-preview.is-fullscreen .gm-pptx-stage-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 8px;
+  background: var(--gm-bg, var(--gm-surface));
+}
+.gm-pptx-preview.is-fullscreen .gm-pptx-stage {
+  width: 100%;
+  height: 100%;
+  align-items: center;
 }
 @media (max-width: 640px) {
   .gm-pptx-toolbar {
