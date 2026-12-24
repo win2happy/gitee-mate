@@ -2257,6 +2257,7 @@ export default {
     openDownloads: '下载任务',
     statsUnread: '未读通知',
     statsTodo: '待办事项',
+    statsRepos: '仓库总数',
     statsLocalRepos: '本地仓库',
     statsDownloads: '下载任务',
     statsFavorites: '收藏仓库',

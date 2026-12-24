@@ -2257,6 +2257,7 @@ export default {
     openDownloads: 'Download tasks',
     statsUnread: 'Unread notifications',
     statsTodo: 'Todo items',
+    statsRepos: 'Total repositories',
     statsLocalRepos: 'Local repositories',
     statsDownloads: 'Download tasks',
     statsFavorites: 'Favorite repositories',

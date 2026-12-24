@@ -177,6 +177,36 @@ export async function fetchUserRepos(accountId: string, params: RepoListParams =
   return { items: list.items.map((r) => mapRepo(r, accountId)), total: list.total, hasMore: hasMoreFrom(list.items, params.perPage ?? 20, list.total) }
 }
 
+/** 统计当前账号可访问的仓库总数：优先读取列表响应头的 total_count，缺失时分页累加 */
+export async function fetchRepoTotal(accountId: string): Promise<number> {
+  const first = await apiRequestWithMeta<unknown>(accountId, {
+    path: '/user/repos',
+    query: { page: 1, per_page: 1 },
+    logAction: 'repo.count',
+  })
+  for (const name of ['total_count', 'x-total-count', 'x-total']) {
+    const raw = first.meta.headers.get(name)
+    if (raw !== null && raw !== '') {
+      const parsed = Number(raw)
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed
+    }
+  }
+  const firstList = toList(first.data)
+  if (typeof firstList.total === 'number') return firstList.total
+  let total = 0
+  for (let page = 1; page <= 50; page++) {
+    const data = await apiRequest<unknown>(accountId, {
+      path: '/user/repos',
+      query: { page, per_page: 100 },
+      logAction: 'repo.count',
+    })
+    const items = toList(data).items
+    total += items.length
+    if (items.length < 100) break
+  }
+  return total
+}
+
 export async function fetchOrgRepos(accountId: string, org: string, params: { page?: number; perPage?: number; type?: string } = {}, signal?: AbortSignal): Promise<ListResult<Repo>> {
   const data = await apiRequest<unknown>(accountId, {
     path: `/orgs/${enc(org)}/repos`,

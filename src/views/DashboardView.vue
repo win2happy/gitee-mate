@@ -2,10 +2,10 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Bell, Box, Download, FolderOpened, Folder, Search, Setting, Connection, Document, Star, Plus, Warning, CircleCheck, Close } from '@element-plus/icons-vue'
+import { Bell, Box, FolderOpened, Folder, Search, Setting, Document, Star, Plus, Warning, CircleCheck, Close } from '@element-plus/icons-vue'
 import type { FileFavoriteEntry, Issue, NotificationItem } from '@/shared/types'
 import { formatDateTime, formatRelative, formatBytes } from '@/shared/format'
-import { fetchUserIssues } from '@/api/gitee'
+import { fetchRepoTotal, fetchUserIssues } from '@/api/gitee'
 import { useAccountStore } from '@/stores/account'
 import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
@@ -33,6 +33,8 @@ const logStore = useLogStore()
 const todoLoading = ref(false)
 const todoError = ref('')
 const todoIssues = ref<Issue[]>([])
+const repoTotal = ref<number | null>(null)
+const repoTotalLoading = ref(false)
 const lastSync = ref(0)
 
 const accountId = computed(() => accountStore.currentAccountId)
@@ -66,11 +68,16 @@ const hasAlerts = computed(() => {
 })
 
 const homeStats = computed(() => [
+  {
+    key: 'repos',
+    value: repoTotalLoading.value ? '…' : repoTotal.value ?? '—',
+    label: t('dashboard.statsRepos'),
+    icon: FolderOpened,
+    action: () => router.push('/repos'),
+  },
   { key: 'unread', value: unreadCount.value, label: t('dashboard.statsUnread'), icon: Bell, action: () => router.push('/notifications') },
   { key: 'todo', value: todoCount.value, label: t('dashboard.statsTodo'), icon: CircleCheck, action: () => scrollToTodo() },
   { key: 'favorites', value: library.favoritesFor(accountId.value).length, label: t('dashboard.statsFavorites'), icon: Star, action: () => router.push('/repos') },
-  { key: 'downloads', value: downloads.tasks.length, label: t('dashboard.statsDownloads'), icon: Download, action: () => ui.toggleDownloadPanel(true) },
-  { key: 'local', value: localGit.localRepos.length, label: t('dashboard.statsLocalRepos'), icon: Connection, action: () => router.push('/local-repos') },
 ])
 
 function scrollToTodo() {
@@ -101,10 +108,27 @@ async function loadTodo() {
   }
 }
 
+async function loadRepoTotal() {
+  const id = accountId.value
+  if (!id) {
+    repoTotal.value = null
+    return
+  }
+  repoTotalLoading.value = true
+  try {
+    const total = await fetchRepoTotal(id)
+    if (accountId.value === id) repoTotal.value = total
+  } catch {
+    if (accountId.value === id) repoTotal.value = null
+  } finally {
+    if (accountId.value === id) repoTotalLoading.value = false
+  }
+}
+
 async function loadAll(force = false) {
   if (!accountId.value) return
   await Promise.all([library.init(), fileFavorites.init()])
-  const tasks: Promise<unknown>[] = [loadTodo()]
+  const tasks: Promise<unknown>[] = [loadTodo(), loadRepoTotal()]
   if (!notifications.loadedAt || force) {
     tasks.push(notifications.refresh(true, { skipNotify: true }))
   }
@@ -181,7 +205,7 @@ onMounted(() => {
       </div>
       <div v-if="account" class="gm-page-actions">
         <span v-if="lastSync" class="gm-small gm-tertiary">{{ t('dashboard.lastSync', { time: formatDateTime(lastSync, settingsStore.locale) }) }}</span>
-        <el-button :loading="todoLoading || notifications.loading" @click="refreshAll">{{ t('dashboard.refreshAll') }}</el-button>
+        <el-button :loading="todoLoading || notifications.loading || repoTotalLoading" @click="refreshAll">{{ t('dashboard.refreshAll') }}</el-button>
       </div>
     </div>
 
@@ -232,9 +256,6 @@ onMounted(() => {
           <el-button @click="router.push('/repos')"><el-icon><FolderOpened /></el-icon><span>{{ t('dashboard.openRepos') }}</span></el-button>
           <el-button @click="router.push('/search')"><el-icon><Search /></el-icon><span>{{ t('dashboard.openSearch') }}</span></el-button>
           <el-button @click="router.push('/notifications')"><el-icon><Bell /></el-icon><span>{{ t('dashboard.openNotifications') }}</span></el-button>
-          <el-button @click="router.push('/local-repos')"><el-icon><Connection /></el-icon><span>{{ t('dashboard.openLocal') }}</span></el-button>
-          <el-button @click="openDownloadPanel"><el-icon><Download /></el-icon><span>{{ t('dashboard.openDownloads') }}</span></el-button>
-          <el-button @click="router.push('/logs')"><el-icon><Document /></el-icon><span>{{ t('dashboard.openLogs') }}</span></el-button>
           <el-button @click="router.push('/settings')"><el-icon><Setting /></el-icon><span>{{ t('dashboard.openSettings') }}</span></el-button>
         </div>
       </div>
