@@ -49,7 +49,7 @@ function onFavorite() {
     <div class="gm-repo-card-top">
       <div class="gm-grow">
         <div class="gm-repo-name">
-          <span class="gm-muted" style="font-weight: 400">{{ repo.owner }} / </span>{{ repo.name }}
+          <span class="gm-muted" style="font-weight: 400">{{ repo.owner }} / </span>{{ repo.humanName || repo.name }}
         </div>
         <div class="gm-flex-wrap gm-flex" style="gap: 4px; margin-top: 4px">
           <span class="gm-chip" :class="repo.private ? 'warning' : 'success'">{{ repo.private ? t('repo.private') : t('repo.public') }}</span>

@@ -11,6 +11,7 @@ import {
   createHook,
   deleteBranchRule,
   deleteHook,
+  deleteRepo,
   fetchBranches,
   fetchCollaborators,
   fetchHooks,
@@ -27,6 +28,7 @@ import { useAccountStore } from '@/stores/account'
 import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
 import { useLogStore } from '@/stores/log'
+import { invalidateCache } from '@/storage/cache'
 import StateBlock from '@/components/common/StateBlock.vue'
 
 const props = defineProps<{
@@ -35,7 +37,7 @@ const props = defineProps<{
   repoInfo: Repo
   canAdmin: boolean
 }>()
-const emit = defineEmits<{ (e: 'updated'): void }>()
+const emit = defineEmits<{ (e: 'updated'): void; (e: 'deleted'): void }>()
 
 const { t } = useI18n()
 const accountStore = useAccountStore()
@@ -482,6 +484,48 @@ async function saveBasic() {
   }
 }
 
+const deletingRepo = ref(false)
+
+async function deleteCurrentRepo() {
+  if (!accountId.value || deletingRepo.value) return
+  try {
+    await ElMessageBox.prompt(
+      t('cfg.deleteRepoPrompt', { name: fullName.value, repo: props.repoName }),
+      t('cfg.deleteRepoConfirmTitle'),
+      {
+        type: 'warning',
+        confirmButtonText: t('cfg.deleteRepo'),
+        cancelButtonText: t('common.cancel'),
+        confirmButtonClass: 'el-button--danger',
+        inputPlaceholder: props.repoName,
+        inputValidator: (value: string) => (value?.trim() === props.repoName ? true : t('cfg.deleteRepoPromptInvalid', { repo: props.repoName })),
+      },
+    )
+  } catch {
+    return
+  }
+  deletingRepo.value = true
+  basicError.value = ''
+  try {
+    await deleteRepo(accountId.value, props.owner, props.repoName)
+    const cacheResources = ['repos', 'repo', 'contents', 'commits', 'branches', 'issues', 'pulls', 'releases']
+    await Promise.all(
+      cacheResources.map((resource) =>
+        resource === 'repos'
+          ? invalidateCache(accountId.value as string, { resource })
+          : invalidateCache(accountId.value as string, { resource, repoFullName: fullName.value }),
+      ),
+    ).catch(() => undefined)
+    await logStore.logOperation({ module: 'repo', action: 'repo.delete', result: 'success', message: `删除仓库 ${fullName.value}`, accountId: accountId.value })
+    ui.success(t('cfg.deleteRepoSuccess'))
+    emit('deleted')
+  } catch (err) {
+    basicError.value = errText(err)
+  } finally {
+    deletingRepo.value = false
+  }
+}
+
 watch(section, (value) => {
   if (value === 'members') void loadMembers()
   else if (value === 'protection') void loadBranches()
@@ -678,6 +722,15 @@ onMounted(() => {
             <span class="gm-small gm-tertiary">{{ t('cfg.settingsHint') }}</span>
           </div>
         </el-form>
+        <div class="gm-danger-zone">
+          <div class="gm-grow" style="min-width: 0">
+            <div class="gm-danger-title">{{ t('cfg.deleteRepo') }}</div>
+            <div class="gm-small gm-muted">{{ t('cfg.deleteRepoDesc', { name: fullName }) }}</div>
+          </div>
+          <el-button type="danger" :loading="deletingRepo" @click="deleteCurrentRepo">
+            <el-icon><Delete /></el-icon><span>{{ t('cfg.deleteRepo') }}</span>
+          </el-button>
+        </div>
       </div>
     </template>
 
@@ -774,5 +827,26 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 0 14px;
+}
+.gm-danger-zone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--gm-danger) 35%, var(--gm-border));
+  border-radius: var(--gm-radius);
+  background: color-mix(in srgb, var(--gm-danger) 6%, var(--gm-surface));
+}
+.gm-danger-title {
+  font-weight: 600;
+  color: var(--gm-danger);
+}
+@media (max-width: 640px) {
+  .gm-danger-zone :deep(.el-button) {
+    width: 100%;
+  }
 }
 </style>

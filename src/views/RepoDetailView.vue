@@ -180,6 +180,18 @@ function ttlMs(): number {
   return Math.max(0, Number(minutes) || 0) * 60 * 1000
 }
 
+async function onRepoDeleted() {
+  const accountId = accountStore.currentAccountId
+  if (accountId) {
+    try {
+      await library.removeFavorite(accountId, fullName.value)
+    } catch {
+      // 忽略清理收藏失败，继续返回仓库列表
+    }
+  }
+  void router.replace('/repos')
+}
+
 function setTab(tab: TabKey) {
   const query: Record<string, string> = {}
   if (tab !== 'overview') query.tab = tab
@@ -383,7 +395,7 @@ onMounted(async () => {
               <span class="gm-desktop-only">{{ t('repo.backToRepos') }}</span>
             </el-button>
             <el-icon :size="18" style="color: var(--gm-text-secondary); flex: none"><FolderOpened /></el-icon>
-            <span class="gm-detail-compact-name gm-break"><span class="gm-muted" style="font-weight: 400">{{ repo.owner }} / </span>{{ repo.name }}</span>
+            <span class="gm-detail-compact-name gm-break"><span class="gm-muted" style="font-weight: 400">{{ repo.owner }} / </span>{{ repo.humanName || repo.name }}</span>
             <span class="gm-chip" :class="repo.private ? 'warning' : 'success'">{{ repo.private ? t('repo.private') : t('repo.public') }}</span>
             <span v-if="repo.fork" class="gm-chip info">{{ t('repo.forked') }}</span>
             <span v-if="repo.archived" class="gm-chip danger">{{ t('repo.archived') }}</span>
@@ -436,7 +448,7 @@ onMounted(async () => {
         <div class="gm-detail-title-row">
           <el-icon :size="22" style="color: var(--gm-text-secondary); margin-top: 2px"><FolderOpened /></el-icon>
           <h2 class="gm-detail-title gm-break">
-            <span class="gm-muted" style="font-weight: 400">{{ repo.owner }} / </span>{{ repo.name }}
+            <span class="gm-muted" style="font-weight: 400">{{ repo.owner }} / </span>{{ repo.humanName || repo.name }}
           </h2>
           <div class="gm-flex-wrap gm-flex" style="gap: 4px">
             <span class="gm-chip" :class="repo.private ? 'warning' : 'success'">{{ repo.private ? t('repo.private') : t('repo.public') }}</span>
@@ -597,7 +609,7 @@ onMounted(async () => {
       <RepoIssues v-else-if="activeTab === 'issues'" :owner="owner" :repo-name="repoName" :repo-info="repo" :can-write="canWrite" />
       <RepoPulls v-else-if="activeTab === 'pulls'" :owner="owner" :repo-name="repoName" :repo-info="repo" :can-write="canWrite" />
       <RepoReleases v-else-if="activeTab === 'releases'" :owner="owner" :repo-name="repoName" :repo-info="repo" :can-write="canWrite" />
-      <RepoConfig v-else-if="activeTab === 'settings'" :owner="owner" :repo-name="repoName" :repo-info="repo" :can-admin="canAdmin" @updated="loadRepo(true)" />
+      <RepoConfig v-else-if="activeTab === 'settings'" :owner="owner" :repo-name="repoName" :repo-info="repo" :can-admin="canAdmin" @updated="loadRepo(true)" @deleted="onRepoDeleted" />
       <RepoLocalTab v-else-if="activeTab === 'local'" :repo-info="repo" @updated="loadRepo(true)" />
     </template>
   </div>

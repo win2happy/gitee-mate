@@ -1256,6 +1256,39 @@ html.privacy-mode .gm-private {
 .el-message-box {
   max-width: calc(100vw - 32px);
 }
+@media (max-width: 640px) {
+  .el-overlay-dialog {
+    padding: 0 10px;
+  }
+  .el-dialog {
+    width: calc(100vw - 20px) !important;
+    max-width: calc(100vw - 20px) !important;
+    margin: 10px auto !important;
+    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
+    display: flex;
+    flex-direction: column;
+  }
+  .el-dialog__header {
+    padding: 14px 14px 8px;
+    flex: none;
+  }
+  .el-dialog__body {
+    padding: 8px 14px 14px;
+    overflow-y: auto;
+    flex: 1 1 auto;
+    min-height: 0;
+    -webkit-overflow-scrolling: touch;
+  }
+  .el-dialog__footer {
+    padding: 8px 14px 14px;
+    flex: none;
+  }
+  .el-message-box {
+    width: calc(100vw - 20px) !important;
+    max-width: calc(100vw - 20px) !important;
+  }
+}
 .el-table {
   --el-table-border-color: var(--gm-border);
   --el-table-header-bg-color: var(--gm-surface-2);

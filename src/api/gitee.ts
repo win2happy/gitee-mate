@@ -218,6 +218,14 @@ export async function updateRepo(accountId: string, owner: string, repo: string,
   return mapRepo(data, accountId)
 }
 
+export async function deleteRepo(accountId: string, owner: string, repo: string): Promise<void> {
+  await apiRequest<unknown>(accountId, {
+    method: 'DELETE',
+    path: `/repos/${enc(owner)}/${enc(repo)}`,
+    logAction: 'repo.delete',
+  })
+}
+
 export interface RepoCreatePayload {
   name: string
   path?: string
@@ -236,9 +244,11 @@ export type RepoCreateTarget = { kind: 'user' } | { kind: 'org'; org: string }
 
 export async function createRepo(accountId: string, target: RepoCreateTarget, payload: RepoCreatePayload): Promise<Repo> {
   const name = payload.name.trim()
+  // Gitee 创建仓库要求同时提供 name 与 path；未填写 path 时使用用户输入的 name，而不是自动生成其他名称
+  const repoPath = payload.path?.trim() || name
   const body: Record<string, unknown> = {
     name,
-    path: payload.path?.trim() || undefined,
+    path: repoPath,
     description: payload.description?.trim() || undefined,
     homepage: payload.homepage?.trim() || undefined,
     private: payload.private === true,
@@ -250,12 +260,16 @@ export async function createRepo(accountId: string, target: RepoCreateTarget, pa
   if (payload.gitignoreTemplate?.trim()) body.gitignore_template = payload.gitignoreTemplate.trim()
   if (payload.licenseTemplate?.trim()) body.license_template = payload.licenseTemplate.trim()
   const path = target.kind === 'org' ? `/orgs/${enc(target.org)}/repos` : '/user/repos'
-  const data = await apiRequest<unknown>(accountId, { method: 'POST', path, body, logAction: 'repo.create' })
+  const data = await apiRequest<unknown>(accountId, {
+    method: 'POST',
+    path,
+    urlencoded: body,
+    logAction: 'repo.create',
+  })
   const repo = mapRepo(data, accountId)
   if (!repo.owner || !repo.name || !repo.fullName.includes('/')) {
     // 极少数响应未带 full_name 时，按创建目标补全身份以便直接打开详情
-    const fallbackName = payload.path?.trim() || name
-    return { ...repo, owner: repo.owner || (target.kind === 'org' ? target.org : ''), name: repo.name || fallbackName }
+    return { ...repo, owner: repo.owner || (target.kind === 'org' ? target.org : ''), name: repo.name || repoPath }
   }
   return repo
 }

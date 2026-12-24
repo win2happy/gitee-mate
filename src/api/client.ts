@@ -34,6 +34,8 @@ export interface ApiRequestOptions {
   query?: Record<string, unknown>
   body?: Record<string, unknown> | unknown[] | null
   formData?: FormData
+  /** 以 application/x-www-form-urlencoded 提交的字段（部分 Gitee POST 接口仅接受表单格式） */
+  urlencoded?: Record<string, unknown>
   headers?: Record<string, string>
   responseType?: 'json' | 'text' | 'response'
   withMeta?: boolean
@@ -107,19 +109,36 @@ function parseRetryAfter(value: string | null): number | undefined {
   return undefined
 }
 
+function flattenErrorValue(value: unknown): string[] {
+  if (typeof value === 'string') return value.trim() ? [value.trim()] : []
+  if (typeof value === 'number' || typeof value === 'boolean') return [String(value)]
+  if (Array.isArray(value)) return value.flatMap(flattenErrorValue)
+  if (value && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).flatMap(flattenErrorValue)
+  }
+  return []
+}
+
 function extractErrorMessage(rawText: string, fallback: string): { message: string; parsed: unknown } {
   if (!rawText) return { message: fallback, parsed: undefined }
   try {
-    const parsed = JSON.parse(rawText) as Record<string, unknown>
-    const errors = Array.isArray(parsed.errors) ? ` ${JSON.stringify(parsed.errors)}` : ''
-    const base =
-      (typeof parsed.message === 'string' && parsed.message) ||
-      (typeof parsed.error === 'string' && parsed.error) ||
-      (parsed.error && typeof parsed.error === 'object' && typeof (parsed.error as { message?: string }).message === 'string'
-        ? (parsed.error as { message: string }).message
-        : '') ||
-      fallback
-    return { message: `${base}${errors}`.slice(0, 500), parsed }
+    const parsed = JSON.parse(rawText) as unknown
+    if (parsed && typeof parsed === 'object') {
+      const record = parsed as Record<string, unknown>
+      const candidates: string[] = []
+      // 兼容 {"message":"..."}、{"error":"..."}、{"error":{"base":["..."]}}、{"errors":[...]} 等格式
+      for (const key of ['message', 'error_description', 'error', 'errors', 'base']) {
+        const value = record[key]
+        if (typeof value === 'string') {
+          if (value.trim()) candidates.push(value.trim())
+        } else if (value !== undefined && value !== null) {
+          candidates.push(...flattenErrorValue(value))
+        }
+      }
+      const unique = Array.from(new Set(candidates.filter(Boolean)))
+      if (unique.length) return { message: unique.join('; ').slice(0, 500), parsed }
+    }
+    return { message: rawText.slice(0, 300) || fallback, parsed }
   } catch {
     return { message: rawText.slice(0, 300) || fallback, parsed: rawText }
   }
@@ -200,6 +219,15 @@ async function executeRequest<T>(
       if (opts.formData) {
         if (auth && !opts.public && authMode === 'query') opts.formData.set('access_token', auth.token)
         body = opts.formData
+      } else if (opts.urlencoded) {
+        const params = new URLSearchParams()
+        for (const [key, value] of Object.entries(opts.urlencoded)) {
+          if (value === undefined || value === null || value === '') continue
+          params.set(key, String(value))
+        }
+        if (auth && !opts.public && authMode === 'query') params.set('access_token', auth.token)
+        headers['Content-Type'] = 'application/x-www-form-urlencoded'
+        body = params.toString()
       } else if (opts.body !== undefined && opts.body !== null) {
         let payload = opts.body
         if (auth && !opts.public && authMode === 'query' && !Array.isArray(payload)) {

@@ -46,7 +46,8 @@ const submitting = ref(false)
 const error = ref('')
 
 const pathError = computed(() => {
-  const value = form.path.trim()
+  // 路径留空时将与仓库名称一致，因此需要同时校验名称能否作为合法路径
+  const value = form.path.trim() || form.name.trim()
   if (!value) return ''
   return /^[A-Za-z0-9._-]+$/.test(value) ? '' : t('repo.createPathInvalid')
 })
@@ -126,7 +127,7 @@ async function submit() {
   try {
     const repo = await createRepo(accountId, target, {
       name,
-      path: form.path,
+      path: form.path.trim() || name,
       description: form.description,
       homepage: form.homepage,
       private: form.private,
@@ -143,7 +144,7 @@ async function submit() {
   } catch (err) {
     const apiError = toGiteeApiError(err)
     const translated = String(t(`error.${apiError.code}`))
-    error.value = apiError.message && apiError.message !== translated ? apiError.message : translated
+    error.value = apiError.message && apiError.message !== 'Unprocessable Entity' && apiError.message !== translated ? apiError.message : translated
   } finally {
     submitting.value = false
   }
@@ -151,7 +152,14 @@ async function submit() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="t('repo.createTitle')" width="660px" :close-on-click-modal="false" @closed="resetForm">
+  <el-dialog
+    v-model="visible"
+    :title="t('repo.createTitle')"
+    width="min(660px, calc(100vw - 24px))"
+    :close-on-click-modal="false"
+    class="gm-repo-create-dialog"
+    @closed="resetForm"
+  >
     <el-form label-position="top" @submit.prevent="submit">
       <div class="gm-form-grid">
         <el-form-item :label="t('repo.createTarget')" required>
@@ -172,7 +180,7 @@ async function submit() {
           <el-input v-model="form.path" :placeholder="t('repo.createPathPlaceholder')" maxlength="100" />
         </el-form-item>
         <el-form-item :label="t('repo.createVisibility')">
-          <div class="gm-flex" style="align-items: center; gap: 8px">
+          <div class="gm-flex gm-visibility-row">
             <el-switch v-model="form.private" />
             <span>{{ form.private ? t('repo.createPrivateLabel') : t('repo.createPublic') }}</span>
             <span class="gm-small gm-tertiary">{{ form.private ? t('repo.createPrivateHint') : t('repo.createPublicHint') }}</span>
@@ -205,7 +213,7 @@ async function submit() {
             clearable
             :disabled="!form.autoInit"
             :placeholder="t('repo.createGitignorePlaceholder')"
-            style="width: 240px"
+            class="gm-gitignore-select"
           >
             <el-option v-for="item in gitignoreChoices" :key="item" :label="item" :value="item" />
           </el-select>
@@ -220,7 +228,7 @@ async function submit() {
         </div>
       </el-form-item>
       <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" class="gm-mb-8" />
-      <div class="gm-flex" style="justify-content: flex-end; gap: 8px">
+      <div class="gm-flex gm-create-actions">
         <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
         <el-button type="primary" :loading="submitting" native-type="submit">
           <el-icon><Plus /></el-icon>
@@ -236,5 +244,36 @@ async function submit() {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 0 14px;
+}
+.gm-visibility-row {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.gm-gitignore-select {
+  width: 240px;
+}
+.gm-create-actions {
+  justify-content: flex-end;
+  gap: 8px;
+}
+.gm-create-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+@media (max-width: 640px) {
+  .gm-form-grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .gm-gitignore-select {
+    width: 100%;
+  }
+  .gm-create-actions {
+    position: sticky;
+    bottom: 0;
+    padding-top: 8px;
+  }
+  .gm-create-actions :deep(.el-button) {
+    flex: 1;
+  }
 }
 </style>
