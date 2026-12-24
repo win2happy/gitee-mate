@@ -26,7 +26,7 @@ export default defineConfig({
           "worker-src 'self' blob:",
           "object-src 'none'",
           "base-uri 'none'",
-          "frame-src 'none'",
+          "frame-src 'self' file:",
         ].join('; ')
         return html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${csp}" />`)
       },

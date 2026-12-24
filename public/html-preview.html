@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HTML Preview</title>
+  <style>
+    html, body { margin: 0; padding: 0; min-height: 100%; background: #fff; }
+  </style>
+  <script>
+    /**
+     * GiteeMate HTML 预览宿主页：由父页面通过 postMessage 传入完整 HTML，
+     * 使用 document.write 写入当前文档（保留内联脚本、相对 CSS/JS/图片的正常解析）。
+     * 宿主页自身不设置 CSP，父页面以 sandbox="allow-scripts" 隔离（无 same-origin），
+     * 预览内容无法访问应用页面、Cookie、LocalStorage 或顶层跳转。
+     */
+    (function () {
+      var rendered = false
+      window.addEventListener('message', function (event) {
+        var data = event.data
+        if (!data || data.type !== 'gitee-mate-html-preview') return
+        if (rendered) return
+        rendered = true
+        var html = typeof data.html === 'string' ? data.html : ''
+        document.open()
+        document.write(html)
+        document.close()
+      })
+    })()
+  </script>
+</head>
+<body></body>
+</html>

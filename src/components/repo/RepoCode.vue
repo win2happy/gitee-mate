@@ -21,6 +21,7 @@ import { useFileFavoritesStore } from '@/stores/fileFavorites'
 import { useFullscreenPreview } from '@/composables/useFullscreenPreview'
 import CodeView from '@/components/common/CodeView.vue'
 import MarkdownView from '@/components/common/MarkdownView.vue'
+import HtmlPreview from '@/components/common/HtmlPreview.vue'
 import StateBlock from '@/components/common/StateBlock.vue'
 import CopyText from '@/components/common/CopyText.vue'
 /* PDF / Word / Excel 预览组件按需加载，避免把 pdf.js、SheetJS 打入首屏包 */
@@ -135,13 +136,15 @@ const imageFit = ref(true)
 const imageNatural = reactive({ width: 0, height: 0 })
 
 const isMarkdownFile = computed(() => /\.(md|markdown)$/i.test(currentEntry.value?.name ?? ''))
+const isHtmlFile = computed(() => /\.(html?|xhtml)$/i.test(currentEntry.value?.name ?? ''))
 const fileKindValue = computed(() => fileKind(currentEntry.value?.name ?? ''))
 
 /* 图片 / Markdown / 文本：由 RepoCode 统一提供全屏预览层（PDF / Office 由各自组件工具栏全屏） */
-type InlinePreviewKind = 'image' | 'markdown' | 'text'
+type InlinePreviewKind = 'image' | 'markdown' | 'html' | 'text'
 const inlinePreviewKind = computed<InlinePreviewKind | null>(() => {
   if (!currentEntry.value || officePreviewKind.value) return null
   if (fileKindValue.value === 'image') return 'image'
+  if (isHtmlFile.value) return 'html'
   if (isMarkdownFile.value) return 'markdown'
   if (fileKindValue.value === 'text') return 'text'
   return null
@@ -175,6 +178,68 @@ const markdownBaseUrl = computed(() => {
   const encodedDir = dir ? `${dir.split('/').map(encodeURIComponent).join('/')}/` : ''
   return `https://gitee.com/${fullName.value}/raw/${selectedRef.value}/${encodedDir}`
 })
+
+/* 当前文件所在目录（仓库内相对路径，无首尾斜杠） */
+const currentDirPath = computed(() => {
+  const path = currentEntry.value?.path ?? ''
+  const idx = path.lastIndexOf('/')
+  return idx > 0 ? path.slice(0, idx) : ''
+})
+
+/* 静态 HTML 相对资源：通过已鉴权 API 读取并转为 data URL，避免私有 / 企业仓库 raw 403 导致样式脚本丢失 */
+const ASSET_MIME_BY_EXT: Record<string, string> = {
+  css: 'text/css;charset=utf-8',
+  js: 'text/javascript;charset=utf-8',
+  mjs: 'text/javascript;charset=utf-8',
+  json: 'application/json',
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+  eot: 'application/vnd.ms-fontobject',
+  mp3: 'audio/mpeg',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  html: 'text/html;charset=utf-8',
+  htm: 'text/html;charset=utf-8',
+}
+const HTML_ASSET_LIMIT = 6 * 1024 * 1024
+
+function assetMimeOf(path: string): string {
+  const ext = path.split('.').pop()?.toLowerCase() ?? ''
+  return ASSET_MIME_BY_EXT[ext] || 'application/octet-stream'
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+}
+
+async function resolveHtmlAsset(repoPath: string): Promise<string | null> {
+  const acc = accountId.value
+  if (!acc || !repoPath) return null
+  try {
+    const blob = await fetchFileBlob(acc, props.owner, props.repoName, repoPath, selectedRef.value)
+    if (blob.size > HTML_ASSET_LIMIT) return null
+    const guessed = assetMimeOf(repoPath)
+    const type = guessed !== 'application/octet-stream' ? guessed : blob.type || guessed
+    return await blobToDataUrl(new Blob([blob], { type }))
+  } catch {
+    return null
+  }
+}
 
 const isBranchRef = computed(() => branches.value.some((b) => b.name === selectedRef.value))
 const refIsDefault = computed(() => selectedRef.value === props.repoInfo.defaultBranch)
@@ -856,7 +921,7 @@ onBeforeUnmount(clearFileResources)
                 {{ currentEntry.size !== undefined ? formatBytes(currentEntry.size) : t('common.noData') }}
                 <template v-if="currentEntry.sha"> · <span class="gm-mono">{{ shortSha(currentEntry.sha) }}</span></template>
               </span>
-              <div v-if="isMarkdownFile" class="gm-segmented gm-md-toggle-mobile" role="group" :aria-label="t('code.mdViewMode')">
+              <div v-if="isMarkdownFile || isHtmlFile" class="gm-segmented gm-md-toggle-mobile" role="group" :aria-label="isHtmlFile ? t('code.htmlViewMode') : t('code.mdViewMode')">
                 <button type="button" :class="{ active: mdViewMode === 'preview' }" :aria-pressed="mdViewMode === 'preview'" @click="mdViewMode = 'preview'">
                   {{ t('code.mdPreview') }}
                 </button>
@@ -970,9 +1035,9 @@ onBeforeUnmount(clearFileResources)
             </div>
           </div>
           <template v-else>
-            <template v-if="isMarkdownFile">
+            <template v-if="isMarkdownFile || isHtmlFile">
               <div class="gm-flex-wrap gm-flex gm-md-bar gm-mb-8" style="gap: 8px; align-items: center; justify-content: space-between">
-                <div class="gm-segmented" role="group" :aria-label="t('code.mdViewMode')">
+                <div class="gm-segmented" role="group" :aria-label="isHtmlFile ? t('code.htmlViewMode') : t('code.mdViewMode')">
                   <button type="button" :class="{ active: mdViewMode === 'preview' }" :aria-pressed="mdViewMode === 'preview'" @click="mdViewMode = 'preview'">
                     {{ t('code.mdPreview') }}
                   </button>
@@ -980,11 +1045,14 @@ onBeforeUnmount(clearFileResources)
                     {{ t('code.mdSource') }}
                   </button>
                 </div>
-                <span class="gm-small gm-tertiary gm-desktop-only">{{ mdViewMode === 'preview' ? t('code.mdPreviewHint') : t('code.mdSourceHint') }}</span>
+                <span class="gm-small gm-tertiary gm-desktop-only">
+                  {{ isHtmlFile ? (mdViewMode === 'preview' ? t('code.htmlPreviewHint') : t('code.htmlSourceHint')) : (mdViewMode === 'preview' ? t('code.mdPreviewHint') : t('code.mdSourceHint')) }}
+                </span>
               </div>
-              <div v-if="mdViewMode === 'preview'" class="gm-md-preview">
+              <div v-if="mdViewMode === 'preview' && isMarkdownFile" class="gm-md-preview">
                 <MarkdownView :source="fileText" :base-url="markdownBaseUrl" :empty-text="t('common.noData')" />
               </div>
+              <HtmlPreview v-else-if="mdViewMode === 'preview' && isHtmlFile" :source="fileText" :base-url="markdownBaseUrl" :dir-path="currentDirPath" :resolve-asset="resolveHtmlAsset" :filename="currentEntry.name" />
               <CodeView v-else :code="fileText" :filename="currentEntry.name" :initial-lines="600" />
             </template>
             <CodeView v-else :code="fileText" :filename="currentEntry.name" :initial-lines="600" />
@@ -1149,7 +1217,7 @@ onBeforeUnmount(clearFileResources)
         <el-icon class="gm-inline-fs-icon"><component :is="iconFor(currentEntry)" /></el-icon>
         <span class="gm-mono gm-small gm-ellipsis gm-inline-fs-name" :title="currentEntry.path">{{ currentEntry.path }}</span>
         <span class="gm-toolbar-spacer" />
-        <div v-if="inlinePreviewKind === 'markdown'" class="gm-segmented" role="group" :aria-label="t('code.mdViewMode')">
+        <div v-if="inlinePreviewKind === 'markdown' || inlinePreviewKind === 'html'" class="gm-segmented" role="group" :aria-label="inlinePreviewKind === 'html' ? t('code.htmlViewMode') : t('code.mdViewMode')">
           <button type="button" :class="{ active: mdViewMode === 'preview' }" :aria-pressed="mdViewMode === 'preview'" @click="mdViewMode = 'preview'">
             {{ t('code.mdPreview') }}
           </button>
@@ -1173,11 +1241,13 @@ onBeforeUnmount(clearFileResources)
         <div v-if="inlinePreviewKind === 'image'" class="gm-inline-fs-image">
           <img v-if="fileBlobUrl" :src="fileBlobUrl" :alt="currentEntry.name" :class="{ 'is-fit': imageFit }" :style="imageStyle" @load="onImageLoad" />
         </div>
-        <template v-else-if="inlinePreviewKind === 'markdown'">
-          <div v-if="mdViewMode === 'preview'" class="gm-md-preview gm-inline-fs-md">
+        <template v-else-if="inlinePreviewKind === 'html' && mdViewMode === 'preview'">
+          <HtmlPreview :source="fileText" :base-url="markdownBaseUrl" :dir-path="currentDirPath" :resolve-asset="resolveHtmlAsset" :filename="currentEntry.name" fullscreen />
+        </template>
+        <template v-else-if="inlinePreviewKind === 'markdown' && mdViewMode === 'preview'">
+          <div class="gm-md-preview gm-inline-fs-md">
             <MarkdownView :source="fileText" :base-url="markdownBaseUrl" :empty-text="t('common.noData')" />
           </div>
-          <CodeView v-else :code="fileText" :filename="currentEntry.name" :initial-lines="600" />
         </template>
         <CodeView v-else :code="fileText" :filename="currentEntry.name" :initial-lines="600" />
       </div>
