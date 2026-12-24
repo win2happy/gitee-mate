@@ -21,7 +21,7 @@
     "test:watch": "vitest",
     "desktop:dev": "node scripts/dev-desktop.mjs",
     "desktop:start": "electron .",
-    "desktop:build": "npm run build && electron-builder --win --x64",
+    "desktop:build": "npm run build && electron-builder --win --x64 --publish never",
     "android:sync": "node scripts/sync-android.mjs"
   },
   "build": {
