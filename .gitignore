@@ -32,3 +32,6 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+android/app/signing.gradle
+android/app/*.jks
+android/app/*.keystore

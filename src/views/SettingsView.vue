@@ -15,6 +15,7 @@ import { formatDateTime } from '@/shared/format'
 import SettingsSshPanel from '@/components/settings/SettingsSshPanel.vue'
 import SettingsDataPanel from '@/components/settings/SettingsDataPanel.vue'
 import SettingsSecurityPanel from '@/components/settings/SettingsSecurityPanel.vue'
+import brandLogo from '@/assets/logo.png'
 
 const route = useRoute()
 const router = useRouter()
@@ -118,7 +119,7 @@ const includeRepoNamesModel = computed({
   set: (value: boolean) => settingsStore.update({ includeRepoNamesInDiagnostics: value }),
 })
 
-const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.0'
+const appVersion = __APP_VERSION__
 const manualLock = () => settingsStore.lock()
 
 onMounted(() => {
@@ -359,7 +360,7 @@ onMounted(() => {
     <template v-else-if="activeTab === 'about'">
       <div class="gm-card">
         <div class="gm-flex" style="align-items: center; gap: 12px; margin-bottom: 12px">
-          <span class="gm-brand-logo" style="width: 44px; height: 44px; font-size: 22px; border-radius: 12px">G</span>
+          <img class="gm-brand-logo" :src="brandLogo" alt="GiteeMate" draggable="false" style="width: 44px; height: 44px" />
           <div>
             <div style="font-size: 18px; font-weight: 650">GiteeMate</div>
             <div class="gm-small gm-muted">{{ t('common.tagline') }}</div>
@@ -374,6 +375,14 @@ onMounted(() => {
         <div class="gm-divider" />
         <div style="font-weight: 600; margin-bottom: 6px">{{ t('ui.aboutDisclaimer') }}</div>
         <p class="gm-small gm-muted" style="margin: 0 0 10px">{{ t('ui.aboutDisclaimerText') }}</p>
+        <div class="gm-divider" />
+        <div style="font-weight: 600; margin-bottom: 6px">{{ t('ui.softwareDisclaimerTitle') }}</div>
+        <div class="gm-software-disclaimer">
+          <p class="gm-small gm-muted">{{ t('ui.softwareDisclaimerP1') }}</p>
+          <p class="gm-small gm-muted">{{ t('ui.softwareDisclaimerP2') }}</p>
+          <p class="gm-small gm-muted">{{ t('ui.softwareDisclaimerP3') }}</p>
+          <p class="gm-small gm-muted">{{ t('ui.softwareDisclaimerP4') }}</p>
+        </div>
         <div class="gm-flex-wrap gm-flex">
           <el-button @click="router.push('/help')"><el-icon><QuestionFilled /></el-icon><span>{{ t('nav.help') }}</span></el-button>
           <el-button @click="router.push('/logs')"><el-icon><Document /></el-icon><span>{{ t('nav.logs') }}</span></el-button>
@@ -390,5 +399,13 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 16px;
+}
+.gm-software-disclaimer p {
+  margin: 0 0 8px;
+  line-height: 1.8;
+  text-align: justify;
+}
+.gm-software-disclaimer p:last-child {
+  margin-bottom: 0;
 }
 </style>

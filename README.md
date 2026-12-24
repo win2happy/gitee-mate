@@ -26,7 +26,18 @@ npm run build               # 类型检查 + Web 生产构建（输出 dist/）
 npm run desktop:dev         # 桌面端开发（Vite + Electron）
 npm run desktop:build       # 构建 Windows x64 NSIS 安装包（输出 release/）
 npm run android:sync        # 将 dist/ 同步到 Android 壳（需先 npm run build）
+npm run version:sync        # 将 version.json 的版本号同步到 package.json / package-lock.json
 ```
+
+## 版本号唯一来源
+
+应用版本号只维护根目录 `version.json` 的 `version` 字段（semver，如 `0.1.0`）。升级版本时只修改这一处：
+
+- Web / 前端：`vite.config.ts` 读取 `version.json` 注入 `__APP_VERSION__`，用于设置页/帮助页/诊断包/User-Agent。
+- Electron 主进程：运行时读取打包进来的 `version.json`（`package.json` 的 `version` 仅作兜底）。
+- Android：`android/app/build.gradle` 直接读取仓库根目录 `version.json` 作为 `versionName`，`versionCode` 按 `major*10000 + minor*100 + patch` 自动推导。
+- `package.json` / `package-lock.json`：`npm run build`、`npm test` 前会由 `scripts/sync-version.mjs` 自动同步（也可以手动执行 `npm run version:sync`），供 npm 与 electron-builder 生成带版本号的安装包文件名。
+- GitHub Actions Release：校验 tag 与 `version.json` 是否一致，不一致仅告警；构建产物命名使用发布 tag。
 
 Android 工程位于 `android/`，使用 Android Studio 或 Gradle 8.7+ 打开构建（compileSdk 34，minSdk 26）。Web 构建产物 `android/app/src/main/assets/www/` 为生成物，不提交到 git。
 
@@ -75,6 +86,16 @@ Gitee OpenAPI v5 未提供的能力不会伪装成可用按钮，统一按 `src/
 - Gitee Go 流水线 → 后续迭代，不提供假入口。
 
 完整端点核对结果见 `docs/api-verification.md`；安全设计见 `docs/security.md`；发布检查见 `docs/release-checklist.md`。
+
+## 软件免责声明
+
+本软件为个人兴趣爱好开发产物，仅供个人学习、娱乐、非商业性质免费使用。
+
+本人对本软件享有全部合法知识产权，未经作者本人书面许可，任何单位及个人不得对本软件进行二次开发、修改、复刻、衍生创作，不得将本软件及相关资源用于商业盈利、引流变现、付费售卖等一切牟利行为，严禁任何违规商用、二次开发及非法传播行为。
+
+本软件无任何商业用途及商业服务属性，使用者在使用本软件的过程中，需自觉遵守当地法律法规及网络使用规范。因违规使用、私自篡改软件内容、非法商用、不当操作软件所造成的一切直接或间接损失、法律责任、纠纷风险等，均由使用者本人自行承担，软件作者不承担任何连带法律责任与相关后果。
+
+凡下载、安装、使用本软件，即代表本人已完整阅读、理解并自愿接受本声明全部条款。
 
 ## 许可证
 

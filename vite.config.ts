@@ -4,7 +4,10 @@ import { fileURLToPath, URL } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf-8'))
+// 应用版本唯一来源：仓库根目录 version.json
+const appVersion = String(
+  JSON.parse(readFileSync(resolve(__dirname, 'version.json'), 'utf-8')).version ?? '',
+).trim()
 
 // 所有构建/运行期缓存都落在仓库根目录 tmp/ 下，该目录在 .gitignore 中忽略
 export default defineConfig({
@@ -38,7 +41,7 @@ export default defineConfig({
     },
   },
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version),
+    __APP_VERSION__: JSON.stringify(appVersion),
   },
   server: {
     port: 5173,

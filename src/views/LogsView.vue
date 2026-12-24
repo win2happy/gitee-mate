@@ -226,7 +226,7 @@ async function exportDiagnostics() {
 
 const mailtoHref = computed(() => {
   const subject = encodeURIComponent(t('logs.diagnosticsMailSubject'))
-  const body = encodeURIComponent(`${t('logs.diagnosticsMailBody')}\n\nGiteeMate ${typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : ''}`)
+  const body = encodeURIComponent(`${t('logs.diagnosticsMailBody')}\n\nGiteeMate ${__APP_VERSION__}`)
   return `mailto:?subject=${subject}&body=${body}`
 })
 

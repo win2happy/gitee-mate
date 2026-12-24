@@ -8,6 +8,8 @@ const {
   safeStorage,
   Notification,
   session,
+  Menu,
+  Tray,
 } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
@@ -28,7 +30,26 @@ const DOWNLOAD_TMP = path.join(TMP_ROOT, 'downloads')
 const ASKPASS_TMP = path.join(TMP_ROOT, 'askpass')
 const SSH_TMP = path.join(TMP_ROOT, 'ssh')
 const MAX_OUTPUT_BYTES = 5 * 1024 * 1024
-const APP_VERSION = app.getVersion()
+// 统一品牌图标：窗口/任务栏、托盘、安装包与桌面图标（build/icon.ico）保持一致
+const ASSETS_DIR = path.join(__dirname, 'assets')
+const APP_ICON = process.platform === 'win32' ? path.join(ASSETS_DIR, 'icon.ico') : path.join(ASSETS_DIR, 'icon.png')
+const TRAY_ICON = process.platform === 'win32' ? path.join(ASSETS_DIR, 'tray.ico') : path.join(ASSETS_DIR, 'tray.png')
+
+// 应用版本唯一来源：version.json（同时随应用打包）；读取失败再退回 Electron 的 package.json 版本
+function readAppVersion() {
+  const candidates = [path.join(PROJECT_ROOT, 'version.json'), path.join(app.getAppPath(), 'version.json')]
+  for (const file of candidates) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+      if (typeof parsed.version === 'string' && parsed.version.trim()) return parsed.version.trim()
+    } catch {
+      /* try next */
+    }
+  }
+  return app.getVersion()
+}
+
+const APP_VERSION = readAppVersion()
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true })
@@ -236,6 +257,44 @@ function secureDecrypt(payload) {
 
 /* ============================== 主窗口 ============================== */
 let mainWindow = null
+let tray = null
+let isQuitting = false
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  if (!mainWindow.isVisible()) mainWindow.show()
+  mainWindow.focus()
+}
+
+function createTray() {
+  if (tray) return
+  try {
+    tray = new Tray(TRAY_ICON)
+    tray.setToolTip('GiteeMate')
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: '显示主窗口', click: () => showMainWindow() },
+        { type: 'separator' },
+        {
+          label: '退出 GiteeMate',
+          click: () => {
+            isQuitting = true
+            app.quit()
+          },
+        },
+      ]),
+    )
+    tray.on('click', () => showMainWindow())
+    tray.on('double-click', () => showMainWindow())
+  } catch (error) {
+    tray = null
+    console.warn('[GiteeMate] 托盘图标初始化失败:', error)
+  }
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -246,6 +305,7 @@ function createWindow() {
     show: false,
     backgroundColor: '#f5f6f8',
     title: 'GiteeMate',
+    icon: APP_ICON,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -295,6 +355,13 @@ function createWindow() {
     })
     void mainWindow.loadFile(path.join(PROJECT_ROOT, 'dist', 'index.html'))
   }
+  mainWindow.on('close', (event) => {
+    // 存在托盘时关闭窗口仅隐藏到托盘，便于后台接收/查看通知；退出请使用托盘菜单或应用菜单
+    if (!isQuitting && tray) {
+      event.preventDefault()
+      mainWindow.hide()
+    }
+  })
   mainWindow.on('closed', () => {
     mainWindow = null
   })
@@ -1504,10 +1571,7 @@ if (!gotLock) {
   app.quit()
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.focus()
-    }
+    showMainWindow()
   })
 
   app.whenReady().then(() => {
@@ -1518,9 +1582,11 @@ if (!gotLock) {
     registerDownloadIpc()
     ipcMain.handle('oauth:exchange', handleOAuthExchange)
     createWindow()
+    createTray()
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      else showMainWindow()
     })
   })
 
@@ -1529,6 +1595,11 @@ if (!gotLock) {
   })
 
   app.on('before-quit', () => {
+    isQuitting = true
+    if (tray) {
+      tray.destroy()
+      tray = null
+    }
     for (const job of activeDownloads.values()) {
       try {
         job.stopReason = 'cancel'

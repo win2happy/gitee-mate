@@ -28,6 +28,7 @@ import {
 } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
 import { useSettingsStore } from '@/stores/settings'
+import brandLogo from '@/assets/logo.png'
 import { useAccountStore } from '@/stores/account'
 import { useUiStore } from '@/stores/ui'
 import { useNotificationStore } from '@/stores/notification'
@@ -215,7 +216,7 @@ onBeforeUnmount(() => {
     <div v-if="ui.mobileNavOpen" class="gm-sidebar-backdrop" @click="ui.closeMobileNav()" />
     <aside class="gm-sidebar" :class="{ collapsed: sidebarCollapsed, 'mobile-open': ui.mobileNavOpen }" aria-label="GiteeMate">
       <div class="gm-sidebar-brand" role="button" tabindex="0" @click="go('/')" @keydown.enter="go('/')">
-        <span class="gm-brand-logo">G</span>
+        <img class="gm-brand-logo" :src="brandLogo" alt="GiteeMate" draggable="false" />
         <span v-if="!sidebarCollapsed" class="gm-brand-name">GiteeMate</span>
       </div>
       <nav class="gm-sidebar-nav" :aria-label="t('nav.mainNav')">

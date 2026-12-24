@@ -16,6 +16,7 @@ import { useLocalGitStore } from '@/stores/localGit'
 import { useNotificationStore } from '@/stores/notification'
 import { useLogStore } from '@/stores/log'
 import RepoCard from '@/components/repo/RepoCard.vue'
+import brandLogo from '@/assets/logo.png'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -186,7 +187,7 @@ onMounted(() => {
 
     <div v-if="!accountStore.accounts.length" class="gm-card">
       <div class="gm-empty">
-        <span class="gm-brand-logo" style="width: 48px; height: 48px; font-size: 24px; border-radius: 12px; margin-bottom: 10px">G</span>
+        <img class="gm-brand-logo" :src="brandLogo" alt="GiteeMate" draggable="false" style="width: 48px; height: 48px; margin-bottom: 10px" />
         <h3 style="margin: 0 0 8px; font-size: 19px; color: var(--gm-text)">{{ t('dashboard.noAccountTitle') }}</h3>
         <p style="max-width: 520px; margin: 0 auto 14px">{{ t('dashboard.noAccountDesc') }}</p>
         <div class="gm-flex-wrap gm-flex" style="justify-content: center">

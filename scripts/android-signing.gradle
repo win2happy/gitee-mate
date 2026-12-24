@@ -1,0 +1,26 @@
+// Android Release 签名配置：由 CI 在 keystore 恢复后以 apply from 方式引入（本地无需提交）
+// 所需环境变量：
+// - ANDROID_KEYSTORE_PATH：keystore 相对 android/app 的路径（默认 giteemate-keystore.jks）
+// - ANDROID_KEYSTORE_PASSWORD、ANDROID_KEY_ALIAS、ANDROID_KEY_PASSWORD
+def keystoreFileName = System.getenv("ANDROID_KEYSTORE_PATH") ?: "giteemate-keystore.jks"
+def keystoreFile = file(keystoreFileName)
+
+if (!keystoreFile.exists()) {
+    logger.warn("[GiteeMate] Android keystore not found: ${keystoreFile}, release signing skipped")
+} else {
+    android {
+        signingConfigs {
+            release {
+                storeFile keystoreFile
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+        buildTypes {
+            release {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}

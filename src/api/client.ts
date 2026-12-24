@@ -6,7 +6,7 @@ import type { RateLimitInfo } from '@/shared/types'
 
 export const GITEE_API_BASE = 'https://gitee.com/api/v5'
 export const GITEE_OAUTH_TOKEN_URL = 'https://gitee.com/oauth/token'
-export const APP_USER_AGENT = 'GiteeMate/0.1.0'
+export const APP_USER_AGENT = `GiteeMate/${__APP_VERSION__}`
 
 export type AuthMode = 'header' | 'query'
 

@@ -24,7 +24,7 @@ const links = [
   { key: 'linkDesktopGit', url: 'https://git-scm.com/downloads' },
 ]
 
-const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.0'
+const appVersion = __APP_VERSION__
 
 function openLink(url: string) {
   void openExternalUrl(url)

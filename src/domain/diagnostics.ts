@@ -154,7 +154,7 @@ export async function collectDiagnostics(options: DiagnosticsOptions): Promise<R
     collectedAt: new Date().toISOString(),
     app: {
       name: 'GiteeMate',
-      version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.0',
+      version: __APP_VERSION__,
       platform,
       locale: settings.locale,
       timezone: os.timezone,

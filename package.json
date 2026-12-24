@@ -9,9 +9,11 @@
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build",
+    "version:sync": "node scripts/sync-version.mjs",
+    "build": "node scripts/sync-version.mjs && vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
+    "pretest": "node scripts/sync-version.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "desktop:dev": "node scripts/dev-desktop.mjs",
@@ -29,12 +31,14 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "version.json",
       "package.json"
     ],
     "extraMetadata": {
       "main": "electron/main.cjs"
     },
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -46,6 +50,9 @@
       "artifactName": "${productName}-${version}-${arch}.${ext}"
     },
     "nsis": {
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false

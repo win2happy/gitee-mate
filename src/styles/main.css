@@ -171,15 +171,11 @@ samp {
 .gm-brand-logo {
   width: 28px;
   height: 28px;
-  border-radius: 7px;
-  background: var(--gm-primary);
-  color: #fff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: 15px;
+  display: block;
+  object-fit: contain;
   flex-shrink: 0;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 .gm-brand-name {
   font-weight: 700;
