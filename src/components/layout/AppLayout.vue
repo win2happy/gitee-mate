@@ -378,6 +378,22 @@ onBeforeUnmount(() => {
 .gm-account-switch:hover {
   border-color: var(--gm-primary);
 }
+@media (max-width: 860px) {
+  .gm-account-switch {
+    width: 34px;
+    height: 34px;
+    padding: 2px;
+    gap: 0;
+    justify-content: center;
+    border-radius: 50%;
+    flex: none;
+  }
+  .gm-account-switch .gm-avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+  }
+}
 .gm-account-name {
   font-size: 12.5px;
   overflow: hidden;
