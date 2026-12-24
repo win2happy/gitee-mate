@@ -136,6 +136,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
@@ -165,7 +168,7 @@ jobs:
 
       - name: Verify version consistency
         run: |
-          SOURCE_VERSION="$(node -p "require('./version.json').version")"
+          SOURCE_VERSION="$(node -p "JSON.parse(require('fs').readFileSync('version.json','utf8')).version")"
           if [ "$SOURCE_VERSION" != "${{ steps.tag.outputs.version }}" ]; then
             echo "::warning::version.json version ($SOURCE_VERSION) does not match release tag (${{ steps.tag.outputs.version }})"
           fi
