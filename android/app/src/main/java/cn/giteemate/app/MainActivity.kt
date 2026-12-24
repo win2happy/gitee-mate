@@ -1,0 +1,125 @@
+package cn.giteemate.app
+
+import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.DownloadListener
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+
+/**
+ * Android 端为受限 WebView 壳：只加载打包在 assets/www 内的前端资源，
+ * 通过 JS Bridge 暴露安全存储、系统分享、安全检测等最小能力；不执行本地 Git。
+ */
+class MainActivity : AppCompatActivity() {
+    private lateinit var webView: WebView
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        webView = WebView(this)
+        setContentView(webView)
+
+        val settings = webView.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.allowFileAccess = true
+        settings.allowContentAccess = false
+        settings.allowFileAccessFromFileURLs = false
+        settings.allowUniversalAccessFromFileURLs = false
+        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.setSupportMultipleWindows(false)
+        settings.mediaPlaybackRequiresUserGesture = true
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.userAgentString = "${settings.userAgentString} GiteeMate/${Build.VERSION.RELEASE}"
+
+        webView.addJavascriptInterface(AndroidJSBridge(this), "giteeMateAndroid")
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString() ?: return false
+                return when {
+                    url.startsWith("file:///android_asset/") -> false
+                    url.startsWith("https://") || url.startsWith("http://") -> {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        true
+                    }
+                    else -> true
+                }
+            }
+        }
+        webView.webChromeClient = WebChromeClient()
+        webView.setDownloadListener(DownloadListener { url, _, contentDisposition, mimeType, _ ->
+            if (!url.startsWith("http://") && !url.startsWith("https://")) return@DownloadListener
+            try {
+                val request = DownloadManager.Request(Uri.parse(url))
+                request.setMimeType(mimeType)
+                request.addRequestHeader("User-Agent", webView.settings.userAgentString)
+                val cookies = CookieManager.getInstance().getCookie(url)
+                if (!cookies.isNullOrBlank()) request.addRequestHeader("cookie", cookies)
+                val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
+                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                request.setDestinationInExternalFilesDir(this@MainActivity, Environment.DIRECTORY_DOWNLOADS, fileName)
+                val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                manager.enqueue(request)
+            } catch (_: Exception) {
+                // 下载失败由系统通知或网页提示；Web 端仍保留浏览器下载回退
+            }
+        })
+
+        if (savedInstanceState == null) {
+            webView.loadUrl("file:///android_asset/www/index.html")
+        } else {
+            webView.restoreState(savedInstanceState)
+        }
+    }
+
+    fun applySecureFlag(enabled: Boolean) {
+        runOnUiThread {
+            if (enabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        webView.saveState(outState)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
+    }
+
+    override fun onDestroy() {
+        webView.removeJavascriptInterface("giteeMateAndroid")
+        webView.destroy()
+        super.onDestroy()
+    }
+}

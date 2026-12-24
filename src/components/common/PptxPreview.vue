@@ -1,0 +1,235 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
+import { init } from 'pptx-preview'
+import JSZip from 'jszip'
+
+/**
+ * PowerPoint（.pptx）本地预览：纯前端解析 OOXML 并渲染幻灯片，
+ * 不依赖 Office Online 等外部服务。支持逐页切换，按容器宽度自适应并保持原始宽高比。
+ */
+const props = defineProps<{ blob: Blob; filename?: string }>()
+const { t } = useI18n()
+
+interface ViewerLike {
+  slideCount: number
+  currentIndex: number
+  preview(file: ArrayBuffer): Promise<unknown>
+  renderSingleSlide(index: number): void
+  destroy(): void
+}
+
+const hostRef = ref<HTMLElement | null>(null)
+const loading = ref(true)
+const error = ref('')
+const currentPage = ref(1)
+const slideCount = ref(0)
+let viewer: ViewerLike | null = null
+let seq = 0
+let resizeTimer: ReturnType<typeof setTimeout> | undefined
+let lastWidth = 0
+
+function destroyViewer() {
+  if (viewer) {
+    try {
+      viewer.destroy()
+    } catch {
+      // ignore
+    }
+    viewer = null
+  }
+  if (hostRef.value) hostRef.value.innerHTML = ''
+}
+
+/** 读取 ppt/presentation.xml 的幻灯片尺寸，得到真实宽高比（缺省按 16:9） */
+async function detectAspect(buffer: ArrayBuffer): Promise<number> {
+  try {
+    const zip = await JSZip.loadAsync(buffer)
+    const file = zip.file('ppt/presentation.xml')
+    const xml = file ? await file.async('string') : ''
+    const m = xml.match(/<p:sldSz[^>]*cx="(\d+)"[^>]*cy="(\d+)"/)
+    if (m) {
+      const ratio = Number(m[2]) / Number(m[1])
+      if (ratio > 0.3 && ratio < 2) return ratio
+    }
+  } catch {
+    // ignore, fallback ratio
+  }
+  return 9 / 16
+}
+
+function stageWidth(): number {
+  const width = hostRef.value?.clientWidth || 720
+  return Math.max(260, Math.min(960, Math.floor(width)))
+}
+
+async function render(keepPage = 1) {
+  const host = hostRef.value
+  if (!host) return
+  const run = ++seq
+  loading.value = true
+  error.value = ''
+  destroyViewer()
+  try {
+    const buffer = await props.blob.arrayBuffer()
+    if (run !== seq) return
+    const ratio = await detectAspect(buffer.slice(0))
+    if (run !== seq) return
+    const width = stageWidth()
+    lastWidth = width
+    const height = Math.max(120, Math.round(width * ratio))
+    const instance = init(host, { width, height, mode: 'slide' }) as unknown as ViewerLike
+    viewer = instance
+    await instance.preview(buffer)
+    if (run !== seq) return
+    slideCount.value = instance.slideCount
+    const target = Math.min(Math.max(1, keepPage), Math.max(1, instance.slideCount))
+    currentPage.value = target
+    if (target > 1) instance.renderSingleSlide(target - 1)
+    loading.value = false
+  } catch (err) {
+    if (run !== seq) return
+    error.value = err instanceof Error ? err.message : String(err)
+    loading.value = false
+    destroyViewer()
+  }
+}
+
+function goTo(delta: number) {
+  const instance = viewer
+  if (!instance) return
+  const next = instance.currentIndex + delta
+  if (next < 0 || next >= instance.slideCount) return
+  instance.renderSingleSlide(next)
+  currentPage.value = next + 1
+}
+
+function handleResize() {
+  if (resizeTimer) clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(() => {
+    if (!hostRef.value || loading.value) return
+    if (Math.abs(stageWidth() - lastWidth) <= 24) return
+    void render(currentPage.value)
+  }, 250)
+}
+
+onMounted(() => {
+  window.addEventListener('resize', handleResize)
+  void render(1)
+})
+
+onBeforeUnmount(() => {
+  seq++
+  if (resizeTimer) clearTimeout(resizeTimer)
+  window.removeEventListener('resize', handleResize)
+  destroyViewer()
+})
+
+watch(
+  () => props.blob,
+  () => {
+    void render(1)
+  },
+)
+</script>
+
+<template>
+  <div class="gm-pptx-preview">
+    <div class="gm-pptx-toolbar">
+      <span class="gm-small gm-tertiary gm-ellipsis gm-pptx-name" :title="filename">{{ filename }}</span>
+      <span class="gm-toolbar-spacer" />
+      <div class="gm-pptx-group">
+        <el-button size="small" :disabled="loading || currentPage <= 1" :aria-label="t('code.pdfPrev')" :title="t('code.pdfPrev')" @click="goTo(-1)">
+          <el-icon><ArrowLeft /></el-icon>
+        </el-button>
+        <span class="gm-small gm-pptx-pages">{{ t('code.pdfPageInfo', { current: currentPage, total: slideCount || 0 }) }}</span>
+        <el-button size="small" :disabled="loading || currentPage >= slideCount" :aria-label="t('code.pdfNext')" :title="t('code.pdfNext')" @click="goTo(1)">
+          <el-icon><ArrowRight /></el-icon>
+        </el-button>
+      </div>
+    </div>
+    <div v-if="loading" class="gm-pptx-status gm-small gm-muted">{{ t('common.loading') }}</div>
+    <div v-else-if="error" class="gm-pptx-status">
+      <p class="gm-small" style="margin: 0; color: var(--gm-danger)">{{ t('code.previewFailed', { message: error }) }}</p>
+      <el-button size="small" style="margin-top: 8px" @click="render(1)">{{ t('common.retry') }}</el-button>
+    </div>
+    <div class="gm-pptx-stage-wrap" :class="{ 'is-hidden': loading || !!error }">
+      <div ref="hostRef" class="gm-pptx-stage" />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.gm-pptx-preview {
+  min-width: 0;
+}
+.gm-pptx-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--gm-code-border);
+  background: var(--gm-surface);
+}
+.gm-pptx-name {
+  max-width: 280px;
+  min-width: 0;
+}
+.gm-pptx-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.gm-pptx-pages {
+  min-width: 74px;
+  text-align: center;
+  white-space: nowrap;
+}
+.gm-pptx-status {
+  padding: 24px 16px;
+  text-align: center;
+}
+.gm-pptx-stage-wrap.is-hidden {
+  height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+.gm-pptx-stage-wrap {
+  max-height: 74vh;
+  overflow: auto;
+  padding: 12px;
+  background: var(--gm-surface-2);
+}
+.gm-pptx-stage {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+.gm-pptx-stage :deep(.pptx-preview-wrapper) {
+  position: relative !important;
+  overflow: hidden !important;
+  border-radius: 6px;
+  box-shadow: var(--gm-shadow);
+  max-width: 100%;
+}
+/* 隐藏库自带的翻页按钮与页码，使用组件工具栏统一控制 */
+.gm-pptx-stage :deep(.pptx-preview-wrapper-next),
+.gm-pptx-stage :deep(.pptx-preview-wrapper-pagination) {
+  display: none !important;
+}
+@media (max-width: 640px) {
+  .gm-pptx-toolbar {
+    padding: 6px 8px;
+  }
+  .gm-pptx-name {
+    display: none;
+  }
+  .gm-pptx-stage-wrap {
+    max-height: 66vh;
+    padding: 8px;
+  }
+}
+</style>

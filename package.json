@@ -1,0 +1,86 @@
+{
+  "name": "gitee-mate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GiteeMate - Gitee 多账号仓库、代码与协作管理工具（非 Gitee 官方产品）",
+  "author": "GiteeMate Contributors",
+  "license": "MIT",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "desktop:dev": "node scripts/dev-desktop.mjs",
+    "desktop:start": "electron .",
+    "desktop:build": "npm run build && electron-builder --win --x64",
+    "android:sync": "node scripts/sync-android.mjs"
+  },
+  "build": {
+    "appId": "cn.giteemate.app",
+    "productName": "GiteeMate",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraMetadata": {
+      "main": "electron/main.cjs"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
+    }
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
+    "cfb": "^1.2.2",
+    "dexie": "^4.4.7",
+    "docx-preview": "^0.4.1",
+    "dompurify": "^3.5.2",
+    "element-plus": "^2.14.10",
+    "highlight.js": "^11.13.0",
+    "jszip": "^3.10.1",
+    "markdown-it": "^14.1.0",
+    "pdfjs-dist": "^4.10.38",
+    "pinia": "^3.0.1",
+    "pptx-preview": "^1.0.7",
+    "vue": "^3.5.48",
+    "vue-i18n": "^11.1.2",
+    "vue-router": "^4.5.1",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
+    "@types/node": "^22.13.4",
+    "@vitejs/plugin-vue": "^5.2.4",
+    "@vue/test-utils": "^2.4.6",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "fake-indexeddb": "^6.0.0",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.2.4",
+    "vue-tsc": "^2.2.8"
+  }
+}
