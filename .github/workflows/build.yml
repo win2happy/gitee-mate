@@ -22,7 +22,8 @@ on:
 jobs:
   windows:
     name: Windows (Electron)
-    runs-on: windows-latest
+    # 在 Ubuntu 上交叉构建 Windows NSIS 安装包，避免 Windows runner 上工具链解压/执行环境差异导致构建失败
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - name: Checkout
