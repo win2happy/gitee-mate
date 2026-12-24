@@ -312,7 +312,7 @@ onBeforeUnmount(() => {
             </button>
           </el-tooltip>
           <el-tooltip :content="t('nav.theme')" placement="bottom">
-            <button class="gm-icon-btn gm-desktop-only" :aria-label="t('nav.theme')" @click="toggleTheme">
+            <button class="gm-icon-btn gm-mobile-theme-btn" :aria-label="t('nav.theme')" :title="t('nav.theme')" @click="toggleTheme">
               <el-icon><component :is="isDark ? Sunny : Moon" /></el-icon>
             </button>
           </el-tooltip>
