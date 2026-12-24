@@ -25,7 +25,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Groovy DSL：属性名为 minifyEnabled（isMinifyEnabled 仅适用于 Kotlin DSL）
+            minifyEnabled false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

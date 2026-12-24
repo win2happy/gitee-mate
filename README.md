@@ -18,6 +18,8 @@ GiteeMate 是一个本地优先的开发者工具：在一个应用里管理多�
 
 ## 快速开始
 
+环境要求：Node.js **22.12 及以上**（Electron 45 与 electron-builder 26 的构建依赖要求）、JDK 17（仅 Android 构建需要）、Gradle 8.7+。
+
 ```bash
 npm install                 # 若 Electron 二进制未自动下载：ELECTRON_CACHE=$PWD/tmp/electron-cache node node_modules/electron/install.js
 npm run dev                 # Web 端开发（Vite，默认 http://localhost:5173）

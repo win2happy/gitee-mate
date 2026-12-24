@@ -28,6 +28,9 @@ describe('版本号单一来源 version.json', () => {
     expect(gradle).toContain('versionCode = appVersionCode')
     expect(gradle).not.toMatch(/versionName\s*=\s*["']\d+\.\d+\.\d+/)
     expect(gradle).not.toMatch(/versionCode\s*=\s*\d+\s*$/m)
+    // Groovy DSL 中应使用 minifyEnabled false（isMinifyEnabled 仅适用于 Kotlin DSL）
+    expect(gradle).not.toMatch(/isMinifyEnabled\s*=/)
+    expect(gradle).toContain('minifyEnabled false')
   })
 
   it('前端 User-Agent 与 Electron 主进程均从版本来源获取，不再硬编码版本号', () => {
