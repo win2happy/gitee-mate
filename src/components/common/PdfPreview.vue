@@ -35,12 +35,34 @@ let resizeTimer: ReturnType<typeof setTimeout> | undefined
 const canPrev = computed(() => currentPage.value > 1)
 const canNext = computed(() => currentPage.value < pageCount.value)
 
-/** 全屏预览：铺满视口后按新的容器宽度重新渲染画布 */
-const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview(() => {
-  void nextTick(() => {
-    if (doc.value) void renderPage()
-  })
-})
+/** 全屏预览：铺满视口后按新的容器宽度重新渲染画布；方向键 / PageUp / PageDown / Home / End 翻页 */
+const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview(
+  () => {
+    void nextTick(() => {
+      if (doc.value) void renderPage()
+    })
+  },
+  (event) => {
+    const key = event.key
+    if (key === 'ArrowLeft' || key === 'ArrowUp' || key === 'PageUp') {
+      jumpToPage(currentPage.value - 1)
+      return true
+    }
+    if (key === 'ArrowRight' || key === 'ArrowDown' || key === 'PageDown') {
+      jumpToPage(currentPage.value + 1)
+      return true
+    }
+    if (key === 'Home') {
+      jumpToPage(1)
+      return true
+    }
+    if (key === 'End') {
+      jumpToPage(pageCount.value)
+      return true
+    }
+    return false
+  },
+)
 
 function cancelRender() {
   renderSeq++
@@ -143,12 +165,25 @@ async function load() {
   }
 }
 
-function goToPage(delta: number) {
-  const next = currentPage.value + delta
-  if (next < 1 || next > pageCount.value) return
+function jumpToPage(target: number) {
+  const total = Math.max(1, pageCount.value)
+  const next = Math.min(Math.max(1, Math.floor(Number.isFinite(target) ? target : 1)), total)
+  if (next === currentPage.value) return
   currentPage.value = next
   if (scrollRef.value) scrollRef.value.scrollTop = 0
   void renderPage()
+}
+
+function goToPage(delta: number) {
+  jumpToPage(currentPage.value + delta)
+}
+
+function onPageInput(event: Event) {
+  const input = event.target as HTMLInputElement | null
+  if (!input) return
+  const value = Number(input.value)
+  if (Number.isFinite(value) && value >= 1) jumpToPage(value)
+  input.value = String(currentPage.value)
 }
 
 function zoomBy(delta: number) {
@@ -196,7 +231,23 @@ watch(
         <el-button size="small" :disabled="!canPrev || loading" :aria-label="t('code.pdfPrev')" :title="t('code.pdfPrev')" @click="goToPage(-1)">
           <el-icon><ArrowLeft /></el-icon>
         </el-button>
-        <span class="gm-small gm-pdf-pages">{{ t('code.pdfPageInfo', { current: currentPage, total: pageCount || 0 }) }}</span>
+        <label class="gm-small gm-pdf-pages gm-page-jump" :title="t('code.jumpPage')">
+          <span class="gm-tertiary">{{ t('code.pagePrefix') }}</span>
+          <input
+            class="gm-page-input"
+            type="number"
+            inputmode="numeric"
+            min="1"
+            :max="Math.max(1, pageCount || 1)"
+            :value="currentPage"
+            :disabled="loading || pageCount <= 1"
+            :aria-label="t('code.jumpPage')"
+            @change="onPageInput"
+            @keydown.enter.prevent="onPageInput"
+            @keydown.stop
+          />
+          <span class="gm-tertiary">{{ t('code.pageSuffix', { total: pageCount || 0 }) }}</span>
+        </label>
         <el-button size="small" :disabled="!canNext || loading" :aria-label="t('code.pdfNext')" :title="t('code.pdfNext')" @click="goToPage(1)">
           <el-icon><ArrowRight /></el-icon>
         </el-button>
@@ -266,6 +317,9 @@ watch(
   min-width: 54px;
   text-align: center;
   white-space: nowrap;
+}
+.gm-pdf-pages.gm-page-jump {
+  min-width: 0;
 }
 .gm-pdf-status {
   padding: 24px 16px;

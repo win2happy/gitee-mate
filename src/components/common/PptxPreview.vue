@@ -32,12 +32,34 @@ let resizeTimer: ReturnType<typeof setTimeout> | undefined
 let lastWidth = 0
 const aspectRatio = ref(9 / 16)
 
-/** 全屏预览：按全屏后的可用宽高重新计算幻灯片尺寸并保持当前页 */
-const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview(() => {
-  void nextTick(() => {
-    void render(currentPage.value)
-  })
-})
+/** 全屏预览：按全屏后的可用宽高重新计算幻灯片尺寸并保持当前页；方向键 / PageUp / PageDown / Home / End 翻页 */
+const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview(
+  () => {
+    void nextTick(() => {
+      void render(currentPage.value)
+    })
+  },
+  (event) => {
+    const key = event.key
+    if (key === 'ArrowLeft' || key === 'ArrowUp' || key === 'PageUp') {
+      jumpToPage(currentPage.value - 1)
+      return true
+    }
+    if (key === 'ArrowRight' || key === 'ArrowDown' || key === 'PageDown') {
+      jumpToPage(currentPage.value + 1)
+      return true
+    }
+    if (key === 'Home') {
+      jumpToPage(1)
+      return true
+    }
+    if (key === 'End') {
+      jumpToPage(slideCount.value)
+      return true
+    }
+    return false
+  },
+)
 
 function destroyViewer() {
   if (viewer) {
@@ -120,13 +142,26 @@ async function render(keepPage = 1) {
   }
 }
 
-function goTo(delta: number) {
+function jumpToPage(target: number) {
   const instance = viewer
   if (!instance) return
-  const next = instance.currentIndex + delta
-  if (next < 0 || next >= instance.slideCount) return
-  instance.renderSingleSlide(next)
-  currentPage.value = next + 1
+  const total = Math.max(1, instance.slideCount || 0)
+  const next = Math.min(Math.max(1, Math.floor(Number.isFinite(target) ? target : 1)), total)
+  if (next === currentPage.value) return
+  instance.renderSingleSlide(next - 1)
+  currentPage.value = next
+}
+
+function goTo(delta: number) {
+  jumpToPage(currentPage.value + delta)
+}
+
+function onPageInput(event: Event) {
+  const input = event.target as HTMLInputElement | null
+  if (!input) return
+  const value = Number(input.value)
+  if (Number.isFinite(value) && value >= 1) jumpToPage(value)
+  input.value = String(currentPage.value)
 }
 
 function handleResize() {
@@ -167,7 +202,23 @@ watch(
         <el-button size="small" :disabled="loading || currentPage <= 1" :aria-label="t('code.pdfPrev')" :title="t('code.pdfPrev')" @click="goTo(-1)">
           <el-icon><ArrowLeft /></el-icon>
         </el-button>
-        <span class="gm-small gm-pptx-pages">{{ t('code.pdfPageInfo', { current: currentPage, total: slideCount || 0 }) }}</span>
+        <label class="gm-small gm-pptx-pages gm-page-jump" :title="t('code.jumpPage')">
+          <span class="gm-tertiary">{{ t('code.pagePrefix') }}</span>
+          <input
+            class="gm-page-input"
+            type="number"
+            inputmode="numeric"
+            min="1"
+            :max="Math.max(1, slideCount || 1)"
+            :value="currentPage"
+            :disabled="loading || slideCount <= 1"
+            :aria-label="t('code.jumpPage')"
+            @change="onPageInput"
+            @keydown.enter.prevent="onPageInput"
+            @keydown.stop
+          />
+          <span class="gm-tertiary">{{ t('code.pageSuffix', { total: slideCount || 0 }) }}</span>
+        </label>
         <el-button size="small" :disabled="loading || currentPage >= slideCount" :aria-label="t('code.pdfNext')" :title="t('code.pdfNext')" @click="goTo(1)">
           <el-icon><ArrowRight /></el-icon>
         </el-button>
@@ -219,6 +270,9 @@ watch(
   min-width: 74px;
   text-align: center;
   white-space: nowrap;
+}
+.gm-pptx-pages.gm-page-jump {
+  min-width: 0;
 }
 .gm-pptx-status {
   padding: 24px 16px;

@@ -18,6 +18,7 @@ import { useDownloadStore } from '@/stores/download'
 import { useUiStore } from '@/stores/ui'
 import { useLogStore } from '@/stores/log'
 import { useFileFavoritesStore } from '@/stores/fileFavorites'
+import { useFullscreenPreview } from '@/composables/useFullscreenPreview'
 import CodeView from '@/components/common/CodeView.vue'
 import MarkdownView from '@/components/common/MarkdownView.vue'
 import StateBlock from '@/components/common/StateBlock.vue'
@@ -135,6 +136,36 @@ const imageNatural = reactive({ width: 0, height: 0 })
 
 const isMarkdownFile = computed(() => /\.(md|markdown)$/i.test(currentEntry.value?.name ?? ''))
 const fileKindValue = computed(() => fileKind(currentEntry.value?.name ?? ''))
+
+/* 图片 / Markdown / 文本：由 RepoCode 统一提供全屏预览层（PDF / Office 由各自组件工具栏全屏） */
+type InlinePreviewKind = 'image' | 'markdown' | 'text'
+const inlinePreviewKind = computed<InlinePreviewKind | null>(() => {
+  if (!currentEntry.value || officePreviewKind.value) return null
+  if (fileKindValue.value === 'image') return 'image'
+  if (isMarkdownFile.value) return 'markdown'
+  if (fileKindValue.value === 'text') return 'text'
+  return null
+})
+const canInlineFullscreen = computed(() => {
+  if (!inlinePreviewKind.value || fileLoading.value || !!fileError.value || fileTooLarge.value) return false
+  if (inlinePreviewKind.value === 'image') return !!fileBlobUrl.value
+  return true
+})
+const inlineFsBodyRef = ref<HTMLElement | null>(null)
+const {
+  isFullscreen: inlineFullscreen,
+  toggle: toggleInlineFullscreen,
+  exit: exitInlineFullscreen,
+} = useFullscreenPreview((full) => {
+  if (full) void nextTick(() => inlineFsBodyRef.value?.focus({ preventScroll: true }))
+})
+
+watch(
+  () => [currentEntry.value?.path, selectedRef.value] as const,
+  () => {
+    if (inlineFullscreen.value) exitInlineFullscreen()
+  },
+)
 /* Markdown 文件的查看方式：预览（渲染）/ 源码 */
 const mdViewMode = ref<'preview' | 'source'>('preview')
 const markdownBaseUrl = computed(() => {
@@ -184,6 +215,7 @@ function onFileCommand(command: string) {
   else if (command === 'copy-link') {
     if (rawFileUrl.value) void copyText(rawFileUrl.value)
   } else if (command === 'favorite') void togglePathFavorite(entry.path, 'file', entry.name)
+  else if (command === 'fullscreen') toggleInlineFullscreen()
   else if (command === 'download') void downloadFile()
   else if (command === 'edit') openEditDialog()
   else if (command === 'delete') void removeCurrentFile()
@@ -841,6 +873,10 @@ onBeforeUnmount(clearFileResources)
               <el-button size="small" @click="downloadFile()"><el-icon><Download /></el-icon><span>{{ t('code.download') }}</span></el-button>
               <el-button v-if="canWrite" size="small" :disabled="!isBranchRef" @click="openEditDialog"><el-icon><Edit /></el-icon><span>{{ t('code.edit') }}</span></el-button>
               <el-button v-if="canWrite" size="small" type="danger" plain :disabled="!isBranchRef" @click="removeCurrentFile"><el-icon><Delete /></el-icon><span>{{ t('code.delete') }}</span></el-button>
+              <el-button v-if="canInlineFullscreen" size="small" @click="toggleInlineFullscreen">
+                <el-icon><FullScreen /></el-icon>
+                <span>{{ t('code.fullscreenPreview') }}</span>
+              </el-button>
               <el-dropdown trigger="click" @command="onFileCommand">
                 <el-button size="small"><el-icon><MoreFilled /></el-icon><span>{{ t('code.moreActions') }}</span></el-button>
                 <template #dropdown>
@@ -868,6 +904,7 @@ onBeforeUnmount(clearFileResources)
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="favorite">{{ isPathFavorite(currentEntry.path) ? t('code.unfavorite') : t('code.favoriteFile') }}</el-dropdown-item>
+                    <el-dropdown-item v-if="canInlineFullscreen" command="fullscreen">{{ t('code.fullscreenPreview') }}</el-dropdown-item>
                     <el-dropdown-item command="download">{{ t('code.download') }}</el-dropdown-item>
                     <el-dropdown-item v-if="canWrite" command="edit" :disabled="!isBranchRef">{{ t('code.edit') }}</el-dropdown-item>
                     <el-dropdown-item v-if="canWrite" command="delete" :disabled="!isBranchRef">{{ t('code.delete') }}</el-dropdown-item>
@@ -901,6 +938,9 @@ onBeforeUnmount(clearFileResources)
                 <el-button size="small" text @click="zoomIn"><el-icon><ZoomIn /></el-icon></el-button>
                 <el-button size="small" text @click="zoomFit"><el-icon><FullScreen /></el-icon><span>{{ t('code.zoomFit') }}</span></el-button>
                 <el-button size="small" text @click="zoomOriginal"><el-icon><ScaleToOriginal /></el-icon><span>{{ t('code.zoomOriginal') }}</span></el-button>
+                <el-button size="small" text :title="inlineFullscreen ? t('code.exitFullscreen') : t('code.fullscreenPreview')" :aria-label="inlineFullscreen ? t('code.exitFullscreen') : t('code.fullscreenPreview')" @click="toggleInlineFullscreen">
+                  <el-icon><component :is="inlineFullscreen ? Close : FullScreen" /></el-icon>
+                </el-button>
               </div>
               <div class="gm-code-image-wrap">
                 <img :src="fileBlobUrl" :alt="currentEntry.name" :style="imageStyle" @load="onImageLoad" />
@@ -1102,6 +1142,46 @@ onBeforeUnmount(clearFileResources)
         </div>
       </div>
     </el-dialog>
+
+    <!-- 图片 / Markdown / 文本 全屏预览 -->
+    <div v-if="inlineFullscreen && currentEntry && inlinePreviewKind" class="gm-inline-fullscreen" role="dialog" aria-modal="true" :aria-label="currentEntry.name">
+      <div class="gm-inline-fs-bar">
+        <el-icon class="gm-inline-fs-icon"><component :is="iconFor(currentEntry)" /></el-icon>
+        <span class="gm-mono gm-small gm-ellipsis gm-inline-fs-name" :title="currentEntry.path">{{ currentEntry.path }}</span>
+        <span class="gm-toolbar-spacer" />
+        <div v-if="inlinePreviewKind === 'markdown'" class="gm-segmented" role="group" :aria-label="t('code.mdViewMode')">
+          <button type="button" :class="{ active: mdViewMode === 'preview' }" :aria-pressed="mdViewMode === 'preview'" @click="mdViewMode = 'preview'">
+            {{ t('code.mdPreview') }}
+          </button>
+          <button type="button" :class="{ active: mdViewMode === 'source' }" :aria-pressed="mdViewMode === 'source'" @click="mdViewMode = 'source'">
+            {{ t('code.mdSource') }}
+          </button>
+        </div>
+        <template v-if="inlinePreviewKind === 'image'">
+          <el-button size="small" text :aria-label="t('code.zoomOut')" :title="t('code.zoomOut')" @click="zoomOut"><el-icon><ZoomOut /></el-icon></el-button>
+          <span class="gm-small gm-inline-fs-zoom">{{ imageFit ? t('code.zoomFit') : `${Math.round(imageZoom * 100)}%` }}</span>
+          <el-button size="small" text :aria-label="t('code.zoomIn')" :title="t('code.zoomIn')" @click="zoomIn"><el-icon><ZoomIn /></el-icon></el-button>
+          <el-button size="small" text :title="t('code.zoomFit')" :aria-label="t('code.zoomFit')" @click="zoomFit"><el-icon><FullScreen /></el-icon></el-button>
+          <el-button size="small" text :title="t('code.zoomOriginal')" :aria-label="t('code.zoomOriginal')" @click="zoomOriginal"><el-icon><ScaleToOriginal /></el-icon></el-button>
+        </template>
+        <el-button size="small" :aria-label="t('code.exitFullscreen')" :title="t('code.exitFullscreen')" @click="exitInlineFullscreen">
+          <el-icon><Close /></el-icon>
+          <span class="gm-desktop-only">{{ t('code.exitFullscreen') }}</span>
+        </el-button>
+      </div>
+      <div ref="inlineFsBodyRef" class="gm-inline-fs-body" tabindex="-1">
+        <div v-if="inlinePreviewKind === 'image'" class="gm-inline-fs-image">
+          <img v-if="fileBlobUrl" :src="fileBlobUrl" :alt="currentEntry.name" :class="{ 'is-fit': imageFit }" :style="imageStyle" @load="onImageLoad" />
+        </div>
+        <template v-else-if="inlinePreviewKind === 'markdown'">
+          <div v-if="mdViewMode === 'preview'" class="gm-md-preview gm-inline-fs-md">
+            <MarkdownView :source="fileText" :base-url="markdownBaseUrl" :empty-text="t('common.noData')" />
+          </div>
+          <CodeView v-else :code="fileText" :filename="currentEntry.name" :initial-lines="600" />
+        </template>
+        <CodeView v-else :code="fileText" :filename="currentEntry.name" :initial-lines="600" />
+      </div>
+    </div>
   </div>
 </template>
 
@@ -1365,6 +1445,77 @@ onBeforeUnmount(clearFileResources)
   }
   .gm-md-bar {
     display: none !important;
+  }
+}
+/* 图片 / Markdown / 文本 全屏预览层 */
+.gm-inline-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  display: flex;
+  flex-direction: column;
+  background: var(--gm-bg, var(--gm-surface));
+}
+.gm-inline-fs-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--gm-border);
+  background: var(--gm-surface);
+}
+.gm-inline-fs-icon {
+  flex: none;
+  color: var(--gm-text-secondary);
+}
+.gm-inline-fs-name {
+  min-width: 0;
+  max-width: 46vw;
+}
+.gm-inline-fs-zoom {
+  min-width: 40px;
+  text-align: center;
+}
+.gm-inline-fs-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 16px;
+  outline: none;
+}
+.gm-inline-fs-image {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 100%;
+}
+.gm-inline-fs-image img {
+  border-radius: 4px;
+  box-shadow: var(--gm-shadow);
+}
+.gm-inline-fs-image img.is-fit {
+  max-height: calc(100vh - 76px);
+}
+.gm-inline-fs-md {
+  max-height: none !important;
+  overflow: visible !important;
+  margin: 0 auto;
+  max-width: 980px;
+}
+.gm-inline-fs-body :deep(.gm-code-view) {
+  box-shadow: none;
+}
+.gm-inline-fs-body :deep(.gm-code-body) {
+  max-height: none !important;
+}
+@media (max-width: 640px) {
+  .gm-inline-fs-bar {
+    padding: 5px 8px;
+  }
+  .gm-inline-fs-body {
+    padding: 8px;
   }
 }
 .gm-fav-chip {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import * as XLSX from 'xlsx'
 import { FullScreen, Close } from '@element-plus/icons-vue'
@@ -15,7 +15,10 @@ const { t } = useI18n()
 const MAX_ROWS = 300
 const MAX_COLS = 40
 
-const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview()
+const scrollRef = ref<HTMLElement | null>(null)
+const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview((full) => {
+  if (full) void nextTick(() => scrollRef.value?.focus({ preventScroll: true }))
+})
 const loading = ref(true)
 const error = ref('')
 const workbook = shallowRef<XLSX.WorkBook | null>(null)
@@ -149,7 +152,7 @@ watch(
         {{ t('code.sheetTruncated', { rows: MAX_ROWS, cols: MAX_COLS }) }}
       </div>
       <div v-if="!sheetData.rows.length" class="gm-sheet-status gm-small gm-muted">{{ t('code.sheetEmpty') }}</div>
-      <div v-else class="gm-sheet-scroll">
+      <div v-else ref="scrollRef" class="gm-sheet-scroll" tabindex="-1">
         <table class="gm-sheet-table">
           <thead>
             <tr>
@@ -249,6 +252,9 @@ watch(
   max-height: 72vh;
   overflow: auto;
   background: var(--gm-surface);
+}
+.gm-sheet-scroll:focus {
+  outline: none;
 }
 .gm-sheet-table {
   border-collapse: separate;

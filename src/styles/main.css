@@ -1376,3 +1376,32 @@ html.privacy-mode .gm-private {
 .fade-leave-to {
   opacity: 0;
 }
+
+/* ---------------- 预览页码跳转输入 ---------------- */
+.gm-page-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.gm-page-input {
+  width: 42px;
+  height: 22px;
+  padding: 0 2px;
+  border: 1px solid var(--gm-border);
+  border-radius: 4px;
+  background: var(--gm-surface);
+  color: var(--gm-text);
+  font-size: 12px;
+  text-align: center;
+  -moz-appearance: textfield;
+}
+.gm-page-input::-webkit-outer-spin-button,
+.gm-page-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.gm-page-input:focus {
+  outline: none;
+  border-color: var(--gm-primary);
+}

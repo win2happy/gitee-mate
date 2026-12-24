@@ -18,9 +18,12 @@ const error = ref('')
 let seq = 0
 let resizeTimer: ReturnType<typeof setTimeout> | undefined
 
-/** 全屏预览：铺满视口后按新的容器宽度重新计算页面缩放 */
-const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview(() => {
-  void nextTick(() => fitDocxZoom())
+/** 全屏预览：铺满视口后按新的容器宽度重新计算页面缩放，并聚焦滚动区以支持方向键 / PageUp / PageDown 阅读 */
+const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview((full) => {
+  void nextTick(() => {
+    fitDocxZoom()
+    if (full) containerRef.value?.focus({ preventScroll: true })
+  })
 })
 
 /** 窄屏下按容器宽度缩放文档页面，避免大页面横向溢出 */
@@ -121,7 +124,7 @@ watch(
       <p class="gm-small" style="margin: 0; color: var(--gm-danger)">{{ t('code.previewFailed', { message: error }) }}</p>
       <el-button size="small" style="margin-top: 8px" @click="render">{{ t('common.retry') }}</el-button>
     </div>
-    <div ref="containerRef" class="gm-docx-body" :class="{ 'is-loading': loading }" />
+    <div ref="containerRef" class="gm-docx-body" :class="{ 'is-loading': loading }" tabindex="-1" />
   </div>
 </template>
 
@@ -175,6 +178,9 @@ watch(
 }
 .gm-docx-body.is-loading {
   display: none;
+}
+.gm-docx-body:focus {
+  outline: none;
 }
 .gm-docx-body :deep(.docx-wrapper) {
   background: transparent !important;

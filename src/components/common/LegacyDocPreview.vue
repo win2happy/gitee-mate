@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { FullScreen, Close } from '@element-plus/icons-vue'
 import { useFullscreenPreview } from '@/composables/useFullscreenPreview'
@@ -14,7 +14,10 @@ const { t } = useI18n()
 
 const DocxPreview = defineAsyncComponent(() => import('@/components/common/DocxPreview.vue'))
 
-const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview()
+const bodyRef = ref<HTMLElement | null>(null)
+const { isFullscreen, toggle: toggleFullscreen } = useFullscreenPreview((full) => {
+  if (full) void nextTick(() => bodyRef.value?.focus({ preventScroll: true }))
+})
 const loading = ref(true)
 const error = ref('')
 const result = ref<LegacyDocExtractResult | null>(null)
@@ -88,7 +91,7 @@ watch(
       <template v-else-if="result">
         <div class="gm-legacy-hint gm-small">{{ t('code.legacyDocHint') }}</div>
         <div v-if="result.truncated" class="gm-legacy-truncated gm-small">{{ t('code.legacyDocTruncated', { count: 200000 }) }}</div>
-        <div class="gm-legacy-body" tabindex="0">
+        <div ref="bodyRef" class="gm-legacy-body" tabindex="-1">
           <pre class="gm-legacy-text">{{ result.text }}</pre>
         </div>
       </template>
@@ -158,6 +161,9 @@ watch(
   overflow: auto;
   padding: 14px 16px;
   background: var(--gm-code-bg, var(--gm-surface));
+}
+.gm-legacy-body:focus {
+  outline: none;
 }
 .gm-legacy-text {
   margin: 0;
