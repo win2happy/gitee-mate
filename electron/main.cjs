@@ -10,6 +10,7 @@ const {
   session,
   Menu,
   Tray,
+  nativeTheme,
 } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
@@ -303,7 +304,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     show: false,
-    backgroundColor: '#f5f6f8',
+    backgroundColor: themeBackground(),
     title: 'GiteeMate',
     icon: APP_ICON,
     webPreferences: {
@@ -364,6 +365,34 @@ function createWindow() {
   })
   mainWindow.on('closed', () => {
     mainWindow = null
+  })
+}
+
+/* ============================== 主题同步（窗口边框/菜单/背景） ============================== */
+const THEME_BG = { light: '#f5f6f8', dark: '#101216' }
+
+function themeBackground() {
+  return nativeTheme.shouldUseDarkColors ? THEME_BG.dark : THEME_BG.light
+}
+
+function applyNativeTheme(mode) {
+  const source = mode === 'light' || mode === 'dark' ? mode : 'system'
+  nativeTheme.themeSource = source
+  const bg = themeBackground()
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.setBackgroundColor(bg)
+  }
+}
+
+function registerThemeIpc() {
+  ipcMain.on('app:setTheme', (_event, mode) => {
+    applyNativeTheme(mode)
+  })
+  nativeTheme.on('updated', () => {
+    const bg = themeBackground()
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.setBackgroundColor(bg)
+    }
   })
 }
 
@@ -1576,6 +1605,9 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     ensureTmpDirs()
+    // Windows/Linux 使用应用内导航，移除 Electron 默认英文菜单栏，避免浅色系统菜单条与深色主题割裂
+    if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
+    registerThemeIpc()
     registerFileIpc()
     registerGitIpc()
     registerSshIpc()
