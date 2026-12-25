@@ -231,6 +231,39 @@ export async function fetchRepo(accountId: string, owner: string, repo: string, 
   return mapRepo(data, accountId)
 }
 
+export interface RepoTreeEntry {
+  path: string
+  name: string
+  type: 'file' | 'dir'
+  sha?: string
+}
+
+/** 获取仓库递归文件树（Gitee /git/trees/{sha}?recursive=1），用于按文件名快速定位仓库内文件 */
+export async function fetchRepoTree(accountId: string, owner: string, repo: string, ref: string, signal?: AbortSignal): Promise<{ items: RepoTreeEntry[]; truncated: boolean }> {
+  const data = await apiRequest<unknown>(accountId, {
+    path: `/repos/${enc(owner)}/${enc(repo)}/git/trees/${enc(ref)}`,
+    query: { recursive: 1 },
+    signal,
+    timeoutMs: 30000,
+    logAction: 'repo.tree',
+  })
+  const obj = asRecord(data)
+  const rawList = Array.isArray(obj.tree) ? obj.tree : Array.isArray(data) ? data : []
+  const items: RepoTreeEntry[] = []
+  for (const raw of rawList) {
+    const entry = asRecord(raw)
+    const path = String(entry.path ?? '').replace(/^\/+/, '')
+    if (!path) continue
+    items.push({
+      path,
+      name: path.split('/').pop() || path,
+      type: entry.type === 'tree' ? 'dir' : 'file',
+      sha: entry.sha ? String(entry.sha) : undefined,
+    })
+  }
+  return { items, truncated: obj.truncated === true }
+}
+
 export interface RepoUpdatePayload {
   name: string
   description?: string
