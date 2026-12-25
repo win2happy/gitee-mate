@@ -17,7 +17,18 @@ const fs = require('node:fs')
 const os = require('node:os')
 const crypto = require('node:crypto')
 const { spawn } = require('node:child_process')
-const { parseStatusPorcelain, parseBranchRefs, parseCommitLog } = require('./lib/parse.cjs')
+const {
+  parseStatusPorcelain,
+  parseBranchRefs,
+  parseCommitLog,
+  parseStashList,
+  parseStashFiles,
+  parseIgnoredFiles,
+  parseBlamePorcelain,
+  parseTagRefs,
+  parseRemoteBranches,
+  splitUnifiedDiff,
+} = require('./lib/parse.cjs')
 
 const isDev = !app.isPackaged
 const PROJECT_ROOT = path.resolve(__dirname, '..')
@@ -133,6 +144,13 @@ function runProcess(bin, args, options = {}) {
     } catch (error) {
       resolve({ code: -1, stdout: '', stderr: String(error && error.message), durationMs: 0, canceled: false, timedOut: false, spawnError: true })
       return
+    }
+    if (options.input !== undefined) {
+      try {
+        child.stdin.end(options.input)
+      } catch {
+        // ignore stdin write failures
+      }
     }
     const taskId = options.taskId
     if (taskId) activeProcesses.set(taskId, { child, get canceled() { return canceled }, get timedOut() { return timedOut } })
@@ -586,6 +604,45 @@ function registerFileIpc() {
     if (stat.size > maxBytes) throw new Error(`文件过大（超过 ${maxBytes} 字节）`)
     return fs.readFileSync(payload.path, 'utf8')
   })
+  ipcMain.handle('fs:readFilePreview', (_event, payload = {}) => {
+    validateAbsolutePath(payload.path)
+    const stat = fs.statSync(payload.path)
+    if (!stat.isFile()) throw new Error('不是文件')
+    const ext = path.extname(payload.path).toLowerCase()
+    const imageMimes = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.gif': 'image/gif',
+      '.webp': 'image/webp',
+      '.bmp': 'image/bmp',
+      '.ico': 'image/x-icon',
+      '.svg': 'image/svg+xml',
+    }
+    const imageMime = imageMimes[ext]
+    const defaultLimit = imageMime ? 2 * 1024 * 1024 : 512 * 1024
+    const limit = Math.max(1024, Math.min(Number(payload.maxBytes) || defaultLimit, 4 * 1024 * 1024))
+    if (stat.size > limit) return { kind: 'too-large', size: stat.size, limit, mime: imageMime }
+    const buffer = fs.readFileSync(payload.path)
+    if (imageMime) {
+      return { kind: 'image', size: stat.size, mime: imageMime, dataUrl: `data:${imageMime};base64,${buffer.toString('base64')}` }
+    }
+    // UTF-16 BOM 文本按 UTF-16 解码，其余按 UTF-8 处理
+    if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+      return { kind: 'text', size: stat.size, text: buffer.subarray(2).toString('utf16le') }
+    }
+    if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+      const swapped = Buffer.from(buffer.subarray(2))
+      swapped.swap16()
+      return { kind: 'text', size: stat.size, text: swapped.toString('utf16le') }
+    }
+    if (buffer.subarray(0, 8192).includes(0)) {
+      return { kind: 'binary', size: stat.size }
+    }
+    let text = buffer.toString('utf8')
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
+    return { kind: 'text', size: stat.size, text }
+  })
   ipcMain.handle('fs:openPath', async (_event, targetPath) => {
     validateAbsolutePath(targetPath)
     return shell.openPath(targetPath)
@@ -727,6 +784,40 @@ function validateBranchName(branch) {
   return branch
 }
 
+function validateStashRef(value) {
+  const ref = typeof value === 'string' && value.trim() ? value.trim() : 'stash@{0}'
+  if (!/^stash@\{\d+\}$/.test(ref)) throw new Error('Stash 引用不合法')
+  return ref
+}
+
+function validateSha(value) {
+  const sha = typeof value === 'string' ? value.trim() : ''
+  if (!/^[0-9a-fA-F]{4,64}$/.test(sha)) throw new Error('提交 SHA 不合法')
+  return sha
+}
+
+function validateGitRef(value) {
+  const ref = typeof value === 'string' ? value.trim() : ''
+  if (!ref || ref.length > 200 || ref.startsWith('-') || !/^[A-Za-z0-9_@][A-Za-z0-9._/@{}~^-]*$/.test(ref)) {
+    throw new Error('Git 引用不合法')
+  }
+  return ref
+}
+
+function validateRemoteName(value) {
+  const name = typeof value === 'string' ? value.trim() : ''
+  if (!name || name.length > 80 || name.startsWith('-') || /[\s~^:?*\[\\]/.test(name)) throw new Error('远端名称不合法')
+  return name
+}
+
+function validateTagName(value) {
+  const name = typeof value === 'string' ? value.trim() : ''
+  if (!name || name.length > 120 || name.startsWith('-') || /[\s~^:?*\[\\]/.test(name) || name.includes('..')) {
+    throw new Error('标签名称不合法')
+  }
+  return name
+}
+
 function validateFileList(files) {
   if (!Array.isArray(files) || files.some((f) => typeof f !== 'string' || !f || f.includes('\u0000') || f.startsWith('-'))) throw new Error('文件列表不合法')
   return files
@@ -791,12 +882,30 @@ async function inspectRepo(cwd) {
   }
 }
 
+async function detectRepoOperation(cwd) {
+  const res = await runProcess('git', ['rev-parse', '--absolute-git-dir'], { cwd, timeoutMs: 5000 })
+  const gitDir = res.code === 0 && res.stdout.trim() ? res.stdout.trim() : path.join(cwd, '.git')
+  const exists = (name) => {
+    try {
+      return fs.existsSync(path.join(gitDir, name))
+    } catch {
+      return false
+    }
+  }
+  if (exists('rebase-merge') || exists('rebase-apply')) return 'rebase'
+  if (exists('MERGE_HEAD')) return 'merge'
+  if (exists('CHERRY_PICK_HEAD')) return 'cherry-pick'
+  if (exists('REVERT_HEAD')) return 'revert'
+  return ''
+}
+
 async function gitStatusOp(cwd) {
   const raw = await runRaw('git', ['status', '--porcelain=v1', '-b', '-z'], { cwd, timeoutMs: 30000 })
   if (raw.code !== 0) {
     return { code: raw.code, stdout: '', stderr: raw.rawStderr, durationMs: raw.durationMs, canceled: raw.canceled, timedOut: raw.timedOut }
   }
   const status = parseStatusPorcelain(raw.rawStdout)
+  status.operation = await detectRepoOperation(cwd)
   if (status.upstream) {
     const countRes = await runProcess('git', ['rev-list', '--left-right', '--count', '@{upstream}...HEAD'], { cwd, timeoutMs: 15000 })
     if (countRes.code === 0) {
@@ -818,12 +927,38 @@ async function gitBranchesOp(cwd) {
   return { code: 0, stdout: JSON.stringify(branches), stderr: '', durationMs: raw.durationMs, canceled: false, timedOut: false }
 }
 
-async function gitCommitsOp(cwd, limit) {
-  const n = Math.max(1, Math.min(500, Number(limit) || 60))
-  const raw = await runRaw('git', ['log', `-n${n}`, '--date=iso-strict', '--pretty=format:%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%D%x1f%s%x1e'], { cwd, timeoutMs: 30000 })
+async function gitCommitsOp(cwd, options = {}) {
+  const opts = typeof options === 'number' ? { limit: options } : options || {}
+  const n = Math.max(1, Math.min(500, Number(opts.limit) || 60))
+  const args = ['log', `-n${n}`, '--date=iso-strict', '--pretty=format:%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%D%x1f%s%x1e']
+  if (typeof opts.author === 'string' && opts.author.trim()) args.push(`--author=${opts.author.trim()}`)
+  if (typeof opts.keyword === 'string' && opts.keyword.trim()) args.push('--fixed-strings', `--grep=${opts.keyword.trim()}`)
+  if (typeof opts.filePath === 'string' && opts.filePath.trim()) args.push('--', validateFileList([opts.filePath.trim()])[0])
+  const raw = await runRaw('git', args, { cwd, timeoutMs: 30000 })
   if (raw.code !== 0) return { code: raw.code, stdout: '', stderr: raw.rawStderr, durationMs: raw.durationMs, canceled: raw.canceled, timedOut: raw.timedOut }
   const commits = parseCommitLog(raw.rawStdout)
   return { code: 0, stdout: JSON.stringify(commits), stderr: '', durationMs: raw.durationMs, canceled: false, timedOut: false }
+}
+
+async function gitTagListOp(cwd) {
+  const raw = await runRaw('git', ['for-each-ref', 'refs/tags', '--format=%(refname:short)%1f%(objectname)%1f%(*objectname)%1f%(creatordate:iso-strict)%1f%(subject)'], { cwd, timeoutMs: 30000 })
+  if (raw.code !== 0) return { code: raw.code, stdout: '', stderr: raw.rawStderr, durationMs: raw.durationMs, canceled: raw.canceled, timedOut: raw.timedOut }
+  const tags = parseTagRefs(raw.rawStdout)
+  return { code: 0, stdout: JSON.stringify(tags), stderr: '', durationMs: raw.durationMs, canceled: false, timedOut: false }
+}
+
+async function gitRemoteBranchesOp(cwd) {
+  const raw = await runRaw('git', ['for-each-ref', 'refs/remotes', '--format=%(refname:short)%1f%(objectname)%1f%(subject)'], { cwd, timeoutMs: 30000 })
+  if (raw.code !== 0) return { code: raw.code, stdout: '', stderr: raw.rawStderr, durationMs: raw.durationMs, canceled: raw.canceled, timedOut: raw.timedOut }
+  const branches = parseRemoteBranches(raw.rawStdout)
+  return { code: 0, stdout: JSON.stringify(branches), stderr: '', durationMs: raw.durationMs, canceled: false, timedOut: false }
+}
+
+async function gitIgnoredFilesOp(cwd) {
+  const raw = await runRaw('git', ['status', '--porcelain=v1', '--ignored=matching', '-z'], { cwd, timeoutMs: 30000 })
+  if (raw.code !== 0) return { code: raw.code, stdout: '', stderr: raw.rawStderr, durationMs: raw.durationMs, canceled: raw.canceled, timedOut: raw.timedOut }
+  const files = parseIgnoredFiles(raw.rawStdout)
+  return { code: 0, stdout: JSON.stringify(files), stderr: '', durationMs: raw.durationMs, canceled: false, timedOut: false }
 }
 
 async function gitRemotesOp(cwd) {
@@ -836,6 +971,13 @@ async function gitRemotesOp(cwd) {
   }
   const remotes = Array.from(map.entries()).map(([name, url]) => ({ name, url }))
   return { ...raw, stdout: JSON.stringify(remotes) }
+}
+
+async function gitStashListOp(cwd) {
+  const raw = await runRaw('git', ['stash', 'list', '--format=%gd%x1f%H%x1f%aI%x1f%gs'], { cwd, timeoutMs: 30000 })
+  if (raw.code !== 0) return { code: raw.code, stdout: '', stderr: raw.rawStderr, durationMs: raw.durationMs, canceled: raw.canceled, timedOut: raw.timedOut }
+  const stashes = parseStashList(raw.rawStdout)
+  return { code: 0, stdout: JSON.stringify(stashes), stderr: '', durationMs: raw.durationMs, canceled: false, timedOut: false }
 }
 
 async function handleGitRun(event, payload) {
@@ -923,7 +1065,7 @@ async function handleGitRun(event, payload) {
         emitLog(['for-each-ref'], cwd, result)
         return result
       case 'commits':
-        result = await gitCommitsOp(cwd, params.limit)
+        result = await gitCommitsOp(cwd, params)
         emitLog(['log', `-n${params.limit || 60}`], cwd, result)
         return result
       case 'graph':
@@ -934,6 +1076,65 @@ async function handleGitRun(event, payload) {
         result = await gitRemotesOp(cwd)
         emitLog(['remote', '-v'], cwd, result)
         return result
+      case 'stashes':
+        result = await gitStashListOp(cwd)
+        emitLog(['stash', 'list'], cwd, result)
+        return result
+      case 'stashPush': {
+        args = ['stash', 'push']
+        if (params.includeUntracked) args.push('--include-untracked')
+        const message = typeof params.message === 'string' ? params.message.trim() : ''
+        if (message) args.push('-m', message)
+        const files = Array.isArray(params.files) ? validateFileList(params.files) : []
+        if (files.length) args.push('--', ...files)
+        result = await runProcess('git', args, { ...common, timeoutMs: 120000 })
+        break
+      }
+      case 'stashFiles': {
+        const ref = validateStashRef(params.ref)
+        const stashCommon = { ...common, timeoutMs: 30000 }
+        let shown = await runProcess('git', ['stash', 'show', '--name-status', '--include-untracked', '--format=', ref], stashCommon)
+        if (shown.code !== 0 && /unknown option|usage: git stash show/i.test(`${shown.stderr || ''}${shown.stdout || ''}`)) {
+          shown = await runProcess('git', ['stash', 'show', '--name-status', '--format=', ref], stashCommon)
+        }
+        if (shown.code !== 0) {
+          result = shown
+          break
+        }
+        result = { ...shown, stdout: JSON.stringify(parseStashFiles(shown.stdout || '')) }
+        emitLog(['stash', 'show', '--name-status', ref], cwd, result)
+        return result
+      }
+      case 'stashPop': {
+        args = ['stash', 'pop', validateStashRef(params.ref)]
+        result = await runProcess('git', args, { ...common, timeoutMs: 120000 })
+        break
+      }
+      case 'stashApply': {
+        args = ['stash', 'apply', validateStashRef(params.ref)]
+        result = await runProcess('git', args, { ...common, timeoutMs: 120000 })
+        break
+      }
+      case 'stashDrop': {
+        args = ['stash', 'drop', validateStashRef(params.ref)]
+        result = await runProcess('git', args, common)
+        break
+      }
+      case 'stashClear':
+        args = ['stash', 'clear']
+        result = await runProcess('git', args, common)
+        break
+      case 'restoreStashFile': {
+        const ref = validateStashRef(params.ref)
+        const file = validateFileList([params.file])[0]
+        let restored = await runProcess('git', ['restore', `--source=${ref}`, '--worktree', '--', file], common)
+        if (restored.code !== 0) {
+          const third = await runProcess('git', ['restore', `--source=${ref}^3`, '--worktree', '--', file], common)
+          if (third.code === 0) restored = third
+        }
+        result = restored
+        break
+      }
       case 'stage':
         args = ['add', '-A', '--', ...validateFileList(params.files)]
         result = await runProcess('git', args, common)
@@ -941,6 +1142,52 @@ async function handleGitRun(event, payload) {
       case 'unstage':
         args = ['reset', '-q', 'HEAD', '--', ...validateFileList(params.files)]
         result = await runProcess('git', args, common)
+        break
+      case 'removeTracked': {
+        const tracked = validateFileList(params.files)
+        args = ['rm', '-f', '--', ...tracked]
+        result = await runProcess('git', args, common)
+        break
+      }
+      case 'resolveConflict': {
+        const file = validateFileList([params.file])[0]
+        const strategy = params.strategy === 'theirs' ? '--theirs' : '--ours'
+        const checkout = await runProcess('git', ['checkout', strategy, '--', file], common)
+        if (checkout.code !== 0) {
+          result = checkout
+          break
+        }
+        const add = await runProcess('git', ['add', '--', file], common)
+        result = { ...add, stdout: `${checkout.stdout || ''}${add.stdout || ''}`, stderr: `${checkout.stderr || ''}${add.stderr || ''}` }
+        break
+      }
+      case 'mergeAbort':
+        args = ['merge', '--abort']
+        result = await runProcess('git', args, common)
+        break
+      case 'rebaseAbort':
+        args = ['rebase', '--abort']
+        result = await runProcess('git', args, common)
+        break
+      case 'rebaseContinue':
+        args = ['rebase', '--continue']
+        result = await runProcess('git', args, { ...common, env: { ...common.env, GIT_EDITOR: 'true' }, timeoutMs: 5 * 60 * 1000 })
+        break
+      case 'cherryPickAbort':
+        args = ['cherry-pick', '--abort']
+        result = await runProcess('git', args, common)
+        break
+      case 'cherryPickContinue':
+        args = ['cherry-pick', '--continue']
+        result = await runProcess('git', args, { ...common, env: { ...common.env, GIT_EDITOR: 'true' }, timeoutMs: 5 * 60 * 1000 })
+        break
+      case 'revertAbort':
+        args = ['revert', '--abort']
+        result = await runProcess('git', args, common)
+        break
+      case 'revertContinue':
+        args = ['revert', '--continue']
+        result = await runProcess('git', args, { ...common, env: { ...common.env, GIT_EDITOR: 'true' }, timeoutMs: 5 * 60 * 1000 })
         break
       case 'discard': {
         const tracked = validateFileList(params.files || [])
@@ -979,9 +1226,34 @@ async function handleGitRun(event, payload) {
       }
       case 'commit': {
         const message = String(params.message || '').trim()
-        if (!message) throw new Error('提交信息不能为空')
-        args = ['commit', '-m', message]
+        if (params.amend) {
+          args = ['commit', '--amend']
+          if (message) args.push('-m', message)
+          else args.push('--no-edit')
+        } else if (params.noEdit && !message) {
+          args = ['commit', '--no-edit']
+        } else {
+          if (!message) throw new Error('提交信息不能为空')
+          args = ['commit', '-m', message]
+        }
         result = await runProcess('git', args, common)
+        break
+      }
+      case 'reset': {
+        const sha = validateSha(params.sha)
+        const mode = params.mode === 'soft' || params.mode === 'hard' ? params.mode : 'mixed'
+        args = ['reset', `--${mode}`, sha]
+        result = await runProcess('git', args, common)
+        break
+      }
+      case 'revert': {
+        args = ['revert', '--no-edit', validateSha(params.sha)]
+        result = await runProcess('git', args, { ...common, timeoutMs: 120000 })
+        break
+      }
+      case 'cherryPick': {
+        args = ['cherry-pick', validateSha(params.sha)]
+        result = await runProcess('git', args, { ...common, timeoutMs: 120000 })
         break
       }
       case 'checkout': {
@@ -990,6 +1262,17 @@ async function handleGitRun(event, payload) {
         result = await runProcess('git', args, common)
         break
       }
+      case 'checkoutRemote': {
+        const remoteBranch = validateBranchName(params.remoteBranch)
+        const local = validateBranchName(params.local || remoteBranch.split('/').slice(1).join('/'))
+        args = ['checkout', '-b', local, '--track', remoteBranch]
+        result = await runProcess('git', args, common)
+        break
+      }
+      case 'remoteBranches':
+        result = await gitRemoteBranchesOp(cwd)
+        emitLog(['for-each-ref', 'refs/remotes'], cwd, result)
+        return result
       case 'deleteBranch': {
         const branch = validateBranchName(params.branch)
         args = ['branch', params.force ? '-D' : '-d', branch]
@@ -1010,9 +1293,38 @@ async function handleGitRun(event, payload) {
         else if (mode === 'commit') {
           if (!params.sha || !/^[0-9a-fA-F]{4,64}$/.test(String(params.sha))) throw new Error('提交 SHA 不合法')
           args = ['show', '--format=', '--patch', String(params.sha)]
+        } else if (mode === 'stash') {
+          args = ['stash', 'show', '--patch', validateStashRef(params.stash)]
+        } else if (mode === 'compare') {
+          args = ['diff', '--no-color', validateGitRef(params.base), validateGitRef(params.compare)]
         } else args = ['diff']
         if (params.file) args.push('--', ...validateFileList([params.file]))
         result = await runProcess('git', args, { ...common, timeoutMs: 60000 })
+        break
+      }
+      case 'applyHunk': {
+        const file = validateFileList([params.file])[0]
+        const hunkIndex = Number(params.hunkIndex)
+        const mode = params.mode
+        if (!['stage', 'unstage', 'discard'].includes(mode)) throw new Error('不支持的按块操作')
+        if (!Number.isInteger(hunkIndex) || hunkIndex < 0) throw new Error('改动块序号不合法')
+        const diffArgs = mode === 'unstage' ? ['diff', '--no-color', '--cached', '--', file] : ['diff', '--no-color', '--', file]
+        const diffRaw = await runRaw('git', diffArgs, { cwd, timeoutMs: 30000 })
+        if (diffRaw.code !== 0) {
+          result = { code: diffRaw.code, stdout: '', stderr: diffRaw.rawStderr, durationMs: diffRaw.durationMs, canceled: diffRaw.canceled, timedOut: diffRaw.timedOut }
+          break
+        }
+        const sections = splitUnifiedDiff(diffRaw.rawStdout)
+        const section = sections[0]
+        if (!section || !section.hunks[hunkIndex]) throw new Error('未找到对应的改动块，请刷新差异后重试')
+        const patch = `${section.header}\n${section.hunks[hunkIndex]}\n`
+        args =
+          mode === 'stage'
+            ? ['apply', '--cached', '--whitespace=nowarn']
+            : mode === 'unstage'
+              ? ['apply', '--cached', '--reverse', '--whitespace=nowarn']
+              : ['apply', '--reverse', '--whitespace=nowarn']
+        result = await runProcess('git', args, { ...common, input: patch, timeoutMs: 60000 })
         break
       }
       case 'pull': {
@@ -1024,23 +1336,125 @@ async function handleGitRun(event, payload) {
         result = await runProcess('git', args, { ...common, timeoutMs: 10 * 60 * 1000 })
         break
       }
+      case 'fetch': {
+        const remote = params.remote ? validateRemoteName(params.remote) : ''
+        args = remote ? ['fetch', '--prune', remote] : ['fetch', '--all', '--prune']
+        result = await runProcess('git', args, { ...common, timeoutMs: 10 * 60 * 1000 })
+        break
+      }
       case 'push': {
         const remote = params.remote ? validateBranchName(params.remote) : 'origin'
         const branch = params.branch ? validateBranchName(params.branch) : ''
         args = ['push']
         if (params.force) args.push('--force-with-lease')
+        if (params.setUpstream) args.push('--set-upstream')
         args.push(remote)
         if (branch) args.push(branch)
         result = await runProcess('git', args, { ...common, timeoutMs: 10 * 60 * 1000 })
         break
       }
       case 'remoteSet': {
-        const name = validateBranchName(params.name)
+        const name = validateRemoteName(params.name)
         const url = String(params.url || '')
-        if (!/^(https:\/\/|git@|ssh:\/\/)/.test(url)) throw new Error('远端地址协议不受支持')
+        if (!(url.startsWith('https://') || url.startsWith('git@') || url.startsWith('ssh://'))) throw new Error('远端地址协议不受支持')
         args = ['remote', 'set-url', name, url]
         result = await runProcess('git', args, common)
         break
+      }
+      case 'remoteAdd': {
+        const name = validateRemoteName(params.name)
+        const url = String(params.url || '')
+        if (!(url.startsWith('https://') || url.startsWith('git@') || url.startsWith('ssh://'))) throw new Error('远端地址协议不受支持')
+        args = ['remote', 'add', name, url]
+        result = await runProcess('git', args, common)
+        break
+      }
+      case 'remoteRemove':
+        args = ['remote', 'remove', validateRemoteName(params.name)]
+        result = await runProcess('git', args, common)
+        break
+      case 'tags':
+        result = await gitTagListOp(cwd)
+        emitLog(['for-each-ref', 'refs/tags'], cwd, result)
+        return result
+      case 'tagCreate': {
+        const name = validateTagName(params.name)
+        const message = String(params.message || '').trim()
+        args = ['tag']
+        if (message) args.push('-a', '-m', message)
+        args.push(name)
+        if (params.ref) args.push(validateGitRef(params.ref))
+        result = await runProcess('git', args, common)
+        break
+      }
+      case 'tagDelete':
+        args = ['tag', '-d', validateTagName(params.name)]
+        result = await runProcess('git', args, common)
+        break
+      case 'tagPush': {
+        const name = validateTagName(params.name)
+        const remote = params.remote ? validateRemoteName(params.remote) : 'origin'
+        args = ['push', remote, `refs/tags/${name}`]
+        result = await runProcess('git', args, { ...common, timeoutMs: 10 * 60 * 1000 })
+        break
+      }
+      case 'commitFiles': {
+        const sha = validateSha(params.sha)
+        const shown = await runProcess('git', ['show', '--name-status', '--format=', '--find-renames', sha], { ...common, timeoutMs: 30000 })
+        if (shown.code !== 0) {
+          result = shown
+          break
+        }
+        result = { ...shown, stdout: JSON.stringify(parseStashFiles(shown.stdout || '')) }
+        break
+      }
+      case 'blame': {
+        const file = validateFileList([params.file])[0]
+        const rev = params.rev ? validateGitRef(params.rev) : ''
+        args = ['blame', '--line-porcelain']
+        if (rev) args.push(rev)
+        args.push('--', file)
+        const raw = await runRaw('git', args, { cwd, env: common.env, timeoutMs: 60000 })
+        if (raw.code !== 0) {
+          result = { code: raw.code, stdout: '', stderr: raw.rawStderr, durationMs: raw.durationMs, canceled: raw.canceled, timedOut: raw.timedOut }
+          break
+        }
+        const parsed = parseBlamePorcelain(raw.rawStdout, 2000)
+        result = { code: 0, stdout: JSON.stringify({ file, rev: rev || undefined, lines: parsed.lines, truncated: parsed.truncated }), stderr: '', durationMs: raw.durationMs, canceled: false, timedOut: false }
+        break
+      }
+      case 'ignoredFiles':
+        result = await gitIgnoredFilesOp(cwd)
+        emitLog(['status', '--porcelain', '--ignored=matching'], cwd, result)
+        return result
+      case 'ignorePath': {
+        const rawFile = validateFileList([params.file])[0].split(String.fromCharCode(92)).join('/')
+        let patternPath = rawFile
+        if (params.directory) {
+          const idx = rawFile.lastIndexOf('/')
+          if (idx > 0) patternPath = rawFile.slice(0, idx)
+        }
+        const escapePart = (part) => part.replace(/([\\*?\[\]!# ])/g, (m) => '\\' + m)
+        const pattern = '/' + patternPath.split('/').map(escapePart).join('/') + (params.directory ? '/' : '')
+        let target
+        if (params.local) {
+          const gd = await runProcess('git', ['rev-parse', '--absolute-git-dir'], { cwd, timeoutMs: 5000 })
+          const gitDir = gd.code === 0 && gd.stdout.trim() ? gd.stdout.trim() : path.join(cwd, '.git')
+          ensureDir(path.join(gitDir, 'info'))
+          target = path.join(gitDir, 'info', 'exclude')
+        } else {
+          target = path.join(cwd, '.gitignore')
+        }
+        const existing = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : ''
+        const entries = existing.split(/\r?\n/).map((line) => line.trim())
+        const added = !entries.includes(pattern)
+        if (added) {
+          const sep = existing.length && !existing.endsWith('\n') ? '\n' : ''
+          fs.writeFileSync(target, existing + sep + pattern + '\n', 'utf8')
+        }
+        result = { code: 0, stdout: JSON.stringify({ pattern, file: target, added }), stderr: '', durationMs: Date.now() - startedAt, canceled: false, timedOut: false }
+        emitLog(['ignore', pattern], cwd, result)
+        return result
       }
       case 'gc':
         args = ['gc']

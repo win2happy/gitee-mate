@@ -1,9 +1,17 @@
 import { defineStore } from 'pinia'
 import { ElMessageBox } from 'element-plus'
 import type {
+  GitBlameResult,
   GitBranch,
   GitCommit,
+  GitCommitFilter,
+  GitIgnoreResult,
+  GitRemoteBranch,
+  GitRepoOperation,
   GitResult,
+  GitStash,
+  GitStashFile,
+  GitTag,
   GitTaskProgress,
   GitVersionInfo,
   LocalGitStatus,
@@ -40,6 +48,21 @@ export interface WorkspaceState {
   commitsLoading: boolean
   remotes?: GitRemoteInfo[]
   remotesLoading: boolean
+  remoteBranches?: GitRemoteBranch[]
+  remoteBranchesLoading: boolean
+  tags?: GitTag[]
+  tagsLoading: boolean
+  stashes?: GitStash[]
+  stashesLoading: boolean
+  /** stash ref -> 储藏内文件列表 */
+  stashFiles: Record<string, GitStashFile[]>
+  stashFilesLoading: Record<string, boolean>
+  /** 提交 SHA -> 提交涉及的文件列表 */
+  commitFiles: Record<string, GitStashFile[]>
+  ignoredFiles?: string[]
+  ignoredLoading: boolean
+  blame?: GitBlameResult
+  blameLoading: boolean
   diffText?: string
   diffLabel?: string
   diffLoading: boolean
@@ -65,6 +88,18 @@ let gitListenersBound = false
 
 function t(key: string, params?: Record<string, unknown>): string {
   return i18n.global.t(key, params ?? {})
+}
+
+async function repoNetworkAuth(repo: LocalRepo) {
+  const settings = useSettingsStore().settings
+  const accountStore = useAccountStore()
+  const ctx = repo.accountId ? await accountStore.getAuthContext(repo.accountId) : null
+  return {
+    login: ctx?.login,
+    token: ctx?.token,
+    sshKeyPath: settings.sshKeyPath || undefined,
+    proxy: settings.gitProxy || undefined,
+  }
 }
 
 function detectSep(path: string): string {
@@ -158,6 +193,14 @@ export const useLocalGitStore = defineStore('localGit', {
           branchesLoading: false,
           commitsLoading: false,
           remotesLoading: false,
+          remoteBranchesLoading: false,
+          tagsLoading: false,
+          stashesLoading: false,
+          stashFiles: {},
+          stashFilesLoading: {},
+          commitFiles: {},
+          ignoredLoading: false,
+          blameLoading: false,
           diffLoading: false,
           graphLoading: false,
           outputLoading: false,
@@ -413,13 +456,19 @@ export const useLocalGitStore = defineStore('localGit', {
         ws.branchesLoading = false
       }
     },
-    async refreshCommits(id: string, limit = 60) {
+    async refreshCommits(id: string, limit = 60, filters: GitCommitFilter = {}) {
       const repo = this.localRepos.find((r) => r.id === id)
       if (!repo) return
       const ws = this.ensureWorkspace(id)
       ws.commitsLoading = true
       try {
-        const result = await runGit('commits', { path: repo.localPath, limit })
+        const result = await runGit('commits', {
+          path: repo.localPath,
+          limit,
+          author: filters.author?.trim() || undefined,
+          keyword: filters.keyword?.trim() || undefined,
+          filePath: filters.path?.trim() || undefined,
+        })
         if (result.code !== 0) throw new Error(mapGitFailure(result, 'commits'))
         ws.commits = parseJson<GitCommit[]>(result.stdout, [])
       } catch (error) {
@@ -443,6 +492,113 @@ export const useLocalGitStore = defineStore('localGit', {
         ws.remotesLoading = false
       }
     },
+    async refreshRemoteBranches(id: string) {
+      const repo = this.localRepos.find((r) => r.id === id)
+      if (!repo) return
+      const ws = this.ensureWorkspace(id)
+      ws.remoteBranchesLoading = true
+      try {
+        const result = await runGit('remoteBranches', { path: repo.localPath })
+        if (result.code !== 0) throw new Error(mapGitFailure(result, 'remoteBranches'))
+        ws.remoteBranches = parseJson<GitRemoteBranch[]>(result.stdout, [])
+      } catch (error) {
+        ws.output = error instanceof Error ? error.message : String(error)
+      } finally {
+        ws.remoteBranchesLoading = false
+      }
+    },
+    async refreshTags(id: string) {
+      const repo = this.localRepos.find((r) => r.id === id)
+      if (!repo) return
+      const ws = this.ensureWorkspace(id)
+      ws.tagsLoading = true
+      try {
+        const result = await runGit('tags', { path: repo.localPath })
+        if (result.code !== 0) throw new Error(mapGitFailure(result, 'tags'))
+        ws.tags = parseJson<GitTag[]>(result.stdout, [])
+      } catch (error) {
+        ws.output = error instanceof Error ? error.message : String(error)
+      } finally {
+        ws.tagsLoading = false
+      }
+    },
+    async refreshIgnored(id: string) {
+      const repo = this.localRepos.find((r) => r.id === id)
+      if (!repo) return
+      const ws = this.ensureWorkspace(id)
+      ws.ignoredLoading = true
+      try {
+        const result = await runGit('ignoredFiles', { path: repo.localPath })
+        if (result.code !== 0) throw new Error(mapGitFailure(result, 'ignoredFiles'))
+        ws.ignoredFiles = parseJson<string[]>(result.stdout, [])
+      } catch (error) {
+        ws.output = error instanceof Error ? error.message : String(error)
+      } finally {
+        ws.ignoredLoading = false
+      }
+    },
+    async loadCommitFiles(id: string, sha: string) {
+      const repo = this.repoOrThrow(id)
+      const ws = this.ensureWorkspace(id)
+      try {
+        const result = await runGit('commitFiles', { path: repo.localPath, sha })
+        if (result.code !== 0) throw new Error(mapGitFailure(result, 'commitFiles'))
+        ws.commitFiles[sha] = parseJson<GitStashFile[]>(result.stdout, [])
+      } catch (error) {
+        ws.output = error instanceof Error ? error.message : String(error)
+        ws.commitFiles[sha] = []
+      }
+    },
+    async loadBlame(id: string, params: { sha?: string; file: string }) {
+      const repo = this.repoOrThrow(id)
+      const ws = this.ensureWorkspace(id)
+      ws.blameLoading = true
+      ws.blame = undefined
+      try {
+        const result = await runGit('blame', { path: repo.localPath, rev: params.sha || undefined, file: params.file })
+        if (result.code !== 0) throw new Error(mapGitFailure(result, 'blame'))
+        ws.blame = parseJson<GitBlameResult | null>(result.stdout, null) ?? undefined
+      } catch (error) {
+        ws.output = error instanceof Error ? error.message : String(error)
+        ws.blame = undefined
+        throw error
+      } finally {
+        ws.blameLoading = false
+      }
+    },
+    async refreshStashes(id: string) {
+      const repo = this.localRepos.find((r) => r.id === id)
+      if (!repo) return
+      const ws = this.ensureWorkspace(id)
+      ws.stashesLoading = true
+      try {
+        const result = await runGit('stashes', { path: repo.localPath })
+        if (result.code !== 0) throw new Error(mapGitFailure(result, 'stashes'))
+        ws.stashes = parseJson<GitStash[]>(result.stdout, [])
+        // 引用编号会随储藏/弹出/删除发生偏移，刷新时清空已缓存的储藏文件列表
+        ws.stashFiles = {}
+        ws.stashFilesLoading = {}
+      } catch (error) {
+        ws.output = error instanceof Error ? error.message : String(error)
+      } finally {
+        ws.stashesLoading = false
+      }
+    },
+    async loadStashFiles(id: string, ref: string) {
+      const repo = this.repoOrThrow(id)
+      const ws = this.ensureWorkspace(id)
+      ws.stashFilesLoading[ref] = true
+      try {
+        const result = await runGit('stashFiles', { path: repo.localPath, ref })
+        if (result.code !== 0) throw new Error(mapGitFailure(result, 'stashFiles'))
+        ws.stashFiles[ref] = parseJson<GitStashFile[]>(result.stdout, [])
+      } catch (error) {
+        ws.output = error instanceof Error ? error.message : String(error)
+        ws.stashFiles[ref] = []
+      } finally {
+        ws.stashFilesLoading[ref] = false
+      }
+    },
     async refreshWorkspace(id: string) {
       if (!isDesktop()) return
       this.ensureWorkspace(id)
@@ -451,6 +607,9 @@ export const useLocalGitStore = defineStore('localGit', {
         this.refreshBranches(id),
         this.refreshCommits(id),
         this.refreshRemotes(id),
+        this.refreshRemoteBranches(id),
+        this.refreshTags(id),
+        this.refreshStashes(id),
       ])
       const ws = this.workspaces[id]
       if (ws?.status?.branch) {
@@ -464,7 +623,7 @@ export const useLocalGitStore = defineStore('localGit', {
     async refreshAllStatuses() {
       await Promise.all(this.localRepos.map((repo) => this.refreshStatus(repo.id)))
     },
-    async runMutation(id: string, operation: string, fn: () => Promise<GitResult>, opts: { refresh?: boolean } = {}): Promise<GitResult> {
+    async runMutation(id: string, operation: string, fn: () => Promise<GitResult>, opts: { refresh?: boolean; refreshOnError?: boolean } = {}): Promise<GitResult> {
       const repo = this.localRepos.find((r) => r.id === id)
       if (!repo) throw new Error(t('git.notGitRepo'))
       const ws = this.ensureWorkspace(id)
@@ -478,11 +637,23 @@ export const useLocalGitStore = defineStore('localGit', {
         ws.output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim()
         ws.outputLabel = `git ${operation}`
         if (opts.refresh !== false) {
-          await Promise.all([this.refreshStatus(id), this.refreshBranches(id), this.refreshCommits(id)])
+          await Promise.all([
+            this.refreshStatus(id),
+            this.refreshBranches(id),
+            this.refreshCommits(id),
+            this.refreshRemotes(id),
+            this.refreshRemoteBranches(id),
+            this.refreshTags(id),
+            this.refreshStashes(id),
+          ])
         }
         await this.logOp(`git.${operation}`, 'success', `${operation} 成功（${repo.repoFullName}）`, repo)
         return result
       } catch (error) {
+        // 弹出/应用储藏失败（如产生合并冲突）时工作区已发生变化，需要刷新状态让用户看到冲突文件
+        if (opts.refreshOnError) {
+          await Promise.all([this.refreshStatus(id), this.refreshBranches(id), this.refreshStashes(id), this.refreshRemoteBranches(id)]).catch(() => undefined)
+        }
         await this.logOp(`git.${operation}`, 'failed', `${operation} 失败（${repo.repoFullName}）：${(error as Error).message}`, repo, 'GIT_OPERATION_FAILED')
         throw error
       } finally {
@@ -491,6 +662,11 @@ export const useLocalGitStore = defineStore('localGit', {
       }
     },
     async stage(id: string, files: string[]) {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(id, 'add', () => runGit('stage', { path: repo.localPath, files }))
+    },
+    /** 将未跟踪文件加入 Git 跟踪（git add，进入已暂存列表） */
+    async track(id: string, files: string[]) {
       const repo = this.repoOrThrow(id)
       await this.runMutation(id, 'add', () => runGit('stage', { path: repo.localPath, files }))
     },
@@ -517,49 +693,137 @@ export const useLocalGitStore = defineStore('localGit', {
         ws.operation = undefined
       }
     },
-    async commit(id: string, message: string) {
+    async commit(id: string, message: string, amend = false, noEdit = false) {
       const repo = this.repoOrThrow(id)
-      if (!message.trim()) throw new Error(t('git.commitNeedMessage'))
-      await this.runMutation(id, 'commit', () => runGit('commit', { path: repo.localPath, message: message.trim() }))
+      if (!amend && !noEdit && !message.trim()) throw new Error(t('git.commitNeedMessage'))
+      await this.runMutation(id, 'commit', () =>
+        runGit('commit', { path: repo.localPath, message: message.trim(), amend, noEdit }),
+      )
     },
-    async pull(id: string, remote: string, branch: string) {
+    async reset(id: string, sha: string, mode: 'soft' | 'mixed' | 'hard' = 'mixed') {
       const repo = this.repoOrThrow(id)
-      const settings = useSettingsStore().settings
-      const accountStore = useAccountStore()
-      const ctx = repo.accountId ? await accountStore.getAuthContext(repo.accountId) : null
-      await this.runMutation(id, 'pull', () =>
-        runGit('pull', {
+      await this.runMutation(id, 'reset', () => runGit('reset', { path: repo.localPath, sha, mode }))
+    },
+    async revert(id: string, sha: string) {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(id, 'revert', () => runGit('revert', { path: repo.localPath, sha }), { refreshOnError: true })
+    },
+    async cherryPick(id: string, sha: string) {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(id, 'cherry-pick', () => runGit('cherryPick', { path: repo.localPath, sha }), { refreshOnError: true })
+    },
+    async operationAction(id: string, operation: GitRepoOperation, action: 'abort' | 'continue') {
+      const repo = this.repoOrThrow(id)
+      if (!operation) return
+      const base =
+        operation === 'merge'
+          ? 'merge'
+          : operation === 'rebase'
+            ? 'rebase'
+            : operation === 'cherry-pick'
+              ? 'cherryPick'
+              : 'revert'
+      if (action === 'continue' && operation === 'merge') return
+      const op = `${base}${action === 'abort' ? 'Abort' : 'Continue'}`
+      await this.runMutation(id, op, () => runGit(op, { path: repo.localPath }), { refreshOnError: true })
+    },
+    async resolveConflict(id: string, file: string, strategy: 'ours' | 'theirs') {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(id, 'checkout', () => runGit('resolveConflict', { path: repo.localPath, file, strategy }))
+    },
+    async removeTracked(id: string, files: string[]) {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(id, 'rm', () => runGit('removeTracked', { path: repo.localPath, files }))
+    },
+    async applyHunk(id: string, params: { file: string; hunkIndex: number; mode: 'stage' | 'unstage' | 'discard' }) {
+      const repo = this.repoOrThrow(id)
+      const op = params.mode === 'stage' ? 'apply-cached' : params.mode === 'unstage' ? 'apply-uncache' : 'apply-reverse'
+      await this.runMutation(id, op, () => runGit('applyHunk', { path: repo.localPath, ...params }))
+    },
+    /** 储藏当前工作区修改（git stash push） */
+    async stashPush(id: string, opts: { message?: string; includeUntracked?: boolean; files?: string[] } = {}) {
+      const repo = this.repoOrThrow(id)
+      return this.runMutation(id, 'stash', () =>
+        runGit('stashPush', {
           path: repo.localPath,
-          remote,
-          branch,
-          login: ctx?.login,
-          token: ctx?.token,
-          sshKeyPath: settings.sshKeyPath || undefined,
-          proxy: settings.gitProxy || undefined,
+          message: opts.message?.trim() || undefined,
+          includeUntracked: !!opts.includeUntracked,
+          files: opts.files && opts.files.length ? opts.files : undefined,
         }),
       )
     },
-    async push(id: string, remote: string, branch: string, force = false) {
+    /** 弹出储藏并应用到工作区（git stash pop，成功后移除该条储藏） */
+    async stashPop(id: string, ref = 'stash@{0}') {
       const repo = this.repoOrThrow(id)
-      const settings = useSettingsStore().settings
-      const accountStore = useAccountStore()
-      const ctx = repo.accountId ? await accountStore.getAuthContext(repo.accountId) : null
+      await this.runMutation(id, 'stash-pop', () => runGit('stashPop', { path: repo.localPath, ref }), { refreshOnError: true })
+    },
+    /** 应用储藏但保留储藏记录（git stash apply） */
+    async stashApply(id: string, ref = 'stash@{0}') {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(id, 'stash-apply', () => runGit('stashApply', { path: repo.localPath, ref }), { refreshOnError: true })
+    },
+    /** 删除指定储藏（git stash drop） */
+    async stashDrop(id: string, ref = 'stash@{0}') {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(id, 'stash-drop', () => runGit('stashDrop', { path: repo.localPath, ref }))
+    },
+    /** 从某条储藏中只恢复指定文件到工作区（不应用其他文件、不移除储藏） */
+    async restoreStashFile(id: string, ref: string, file: string) {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(
+        id,
+        'stash-restore-file',
+        () => runGit('restoreStashFile', { path: repo.localPath, ref, file }),
+        { refreshOnError: true },
+      )
+    },
+    async stashClear(id: string) {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(id, 'stash-clear', () => runGit('stashClear', { path: repo.localPath }))
+    },
+    async fetchRemote(id: string, remote?: string) {
+      const repo = this.repoOrThrow(id)
+      const auth = await repoNetworkAuth(repo)
+      await this.runMutation(id, 'fetch', () =>
+        runGit('fetch', { path: repo.localPath, remote: remote?.trim() || undefined, ...auth }),
+      )
+    },
+    async pull(id: string, remote: string, branch: string) {
+      const repo = this.repoOrThrow(id)
+      const auth = await repoNetworkAuth(repo)
+      await this.runMutation(id, 'pull', () => runGit('pull', { path: repo.localPath, remote, branch, ...auth }), {
+        refreshOnError: true,
+      })
+    },
+    async push(id: string, remote: string, branch: string, force = false, setUpstream = false) {
+      const repo = this.repoOrThrow(id)
+      const auth = await repoNetworkAuth(repo)
       await this.runMutation(id, 'push', () =>
-        runGit('push', {
-          path: repo.localPath,
-          remote,
-          branch,
-          force,
-          login: ctx?.login,
-          token: ctx?.token,
-          sshKeyPath: settings.sshKeyPath || undefined,
-          proxy: settings.gitProxy || undefined,
-        }),
+        runGit('push', { path: repo.localPath, remote, branch, force, setUpstream, ...auth }),
       )
     },
     async checkout(id: string, branch: string, create = false) {
       const repo = this.repoOrThrow(id)
       await this.runMutation(id, 'checkout', () => runGit('checkout', { path: repo.localPath, branch, create }))
+    },
+    async checkoutRemote(id: string, remoteBranch: string, localName?: string) {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(id, 'checkout', () =>
+        runGit('checkoutRemote', { path: repo.localPath, remoteBranch, local: localName }),
+      )
+    },
+    async tagCreate(id: string, params: { name: string; ref?: string; message?: string }) {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(id, 'tag', () => runGit('tagCreate', { path: repo.localPath, ...params }))
+    },
+    async tagDelete(id: string, name: string) {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(id, 'tag-delete', () => runGit('tagDelete', { path: repo.localPath, name }))
+    },
+    async tagPush(id: string, name: string, remote = 'origin') {
+      const repo = this.repoOrThrow(id)
+      const auth = await repoNetworkAuth(repo)
+      await this.runMutation(id, 'tag-push', () => runGit('tagPush', { path: repo.localPath, name, remote, ...auth }))
     },
     async deleteBranch(id: string, branch: string, force = false) {
       const repo = this.repoOrThrow(id)
@@ -567,19 +831,40 @@ export const useLocalGitStore = defineStore('localGit', {
     },
     async merge(id: string, branch: string) {
       const repo = this.repoOrThrow(id)
-      await this.runMutation(id, 'merge', () => runGit('merge', { path: repo.localPath, branch }))
+      await this.runMutation(id, 'merge', () => runGit('merge', { path: repo.localPath, branch }), { refreshOnError: true })
     },
     async rebase(id: string, branch: string) {
       const repo = this.repoOrThrow(id)
-      await this.runMutation(id, 'rebase', () => runGit('rebase', { path: repo.localPath, branch }))
+      await this.runMutation(id, 'rebase', () => runGit('rebase', { path: repo.localPath, branch }), { refreshOnError: true })
     },
-    async loadDiff(id: string, mode: 'worktree' | 'staged' | 'commit', opts: { file?: string; sha?: string } = {}) {
+    async loadDiff(
+      id: string,
+      mode: 'worktree' | 'staged' | 'commit' | 'stash' | 'compare',
+      opts: { file?: string; sha?: string; stash?: string; base?: string; compare?: string } = {},
+    ) {
       const repo = this.repoOrThrow(id)
       const ws = this.ensureWorkspace(id)
       ws.diffLoading = true
-      ws.diffLabel = mode === 'worktree' ? t('git.diffWorktree') : mode === 'staged' ? t('git.diffStaged') : `${t('git.diffCommit')} ${opts.sha ? opts.sha.slice(0, 7) : ''}`
+      ws.diffLabel =
+        mode === 'worktree'
+          ? t('git.diffWorktree')
+          : mode === 'staged'
+            ? t('git.diffStaged')
+            : mode === 'stash'
+              ? `${t('git.diffStash')} ${opts.stash || ''}`
+              : mode === 'compare'
+                ? `${t('git.diffCompare')} ${opts.base || ''} → ${opts.compare || ''}`
+                : `${t('git.diffCommit')} ${opts.sha ? opts.sha.slice(0, 7) : ''}`
       try {
-        const result = await runGit('diff', { path: repo.localPath, mode, file: opts.file, sha: opts.sha })
+        const result = await runGit('diff', {
+          path: repo.localPath,
+          mode,
+          file: opts.file,
+          sha: opts.sha,
+          stash: opts.stash,
+          base: opts.base,
+          compare: opts.compare,
+        })
         if (result.code !== 0) throw new Error(mapGitFailure(result, 'diff'))
         ws.diffText = result.stdout
       } catch (error) {
@@ -608,6 +893,23 @@ export const useLocalGitStore = defineStore('localGit', {
       repo.remoteUrl = url.trim()
       await db.localRepos.put({ ...repo })
       await this.refreshRemotes(id)
+    },
+    async addRemote(id: string, name: string, url: string) {
+      const repo = this.repoOrThrow(id)
+      if (!name.trim() || !url.trim()) throw new Error(t('git.remoteRequired'))
+      await this.runMutation(id, 'remote-add', () => runGit('remoteAdd', { path: repo.localPath, name: name.trim(), url: url.trim() }))
+    },
+    async removeRemote(id: string, name: string) {
+      const repo = this.repoOrThrow(id)
+      await this.runMutation(id, 'remote-remove', () => runGit('remoteRemove', { path: repo.localPath, name }))
+    },
+    async ignorePath(id: string, params: { file: string; directory?: boolean; local?: boolean }): Promise<GitIgnoreResult> {
+      const repo = this.repoOrThrow(id)
+      const result = await this.runMutation(id, 'ignore', () => runGit('ignorePath', { path: repo.localPath, ...params }))
+      return parseJson<GitIgnoreResult>(result.stdout, { pattern: '', file: '', added: false })
+    },
+    async refreshIgnoredFiles(id: string) {
+      await this.refreshIgnored(id)
     },
     async runGc(id: string) {
       const repo = this.repoOrThrow(id)
