@@ -171,10 +171,22 @@ export const useSettingsStore = defineStore('settings', {
       } catch {
         // 非 Android 环境或旧版本壳忽略
       }
+      try {
+        // 桌面端同步系统标题栏、窗口边框与背景色（'system' 时由 Electron 跟随系统变化）
+        window.giteeMateDesktop?.setTheme?.(this.settings.theme)
+      } catch {
+        // 非桌面端或旧版本壳忽略
+      }
     },
     applyLocale() {
       ;(i18n.global.locale as unknown as { value: string }).value = this.settings.locale
       if (typeof document !== 'undefined') document.documentElement.lang = this.settings.locale
+      try {
+        // 桌面端原生菜单语言跟随软件语言
+        window.giteeMateDesktop?.setLocale?.(this.settings.locale)
+      } catch {
+        // 非桌面端或旧版本壳忽略
+      }
     },
     bindThemeListener() {
       if (themeListenerBound || typeof window === 'undefined' || !window.matchMedia) return

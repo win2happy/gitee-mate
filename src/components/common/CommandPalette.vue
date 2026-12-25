@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   Bell,
   Box,
   Connection,
   Document,
+  Folder,
   FolderOpened,
   Lock,
   Moon,
@@ -21,12 +22,17 @@ import {
   User,
 } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
+import type { Repo } from '@/shared/types'
+import { rankFileMatches } from '@/shared/fileSearch'
+import { fetchRepo, fetchRepoTree, fetchUserRepos } from '@/api/gitee'
+import type { RepoTreeEntry } from '@/api/gitee'
 import { useAccountStore } from '@/stores/account'
 import { useSettingsStore } from '@/stores/settings'
 import { useLibraryStore } from '@/stores/library'
 import { useNotificationStore } from '@/stores/notification'
+import { useFileFavoritesStore } from '@/stores/fileFavorites'
 
-type CommandGroup = 'page' | 'action' | 'repo'
+type CommandGroup = 'page' | 'action' | 'repo' | 'file'
 
 interface CommandItem {
   id: string
@@ -41,18 +47,130 @@ interface CommandItem {
 const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>()
 
+const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const accountStore = useAccountStore()
 const settingsStore = useSettingsStore()
 const library = useLibraryStore()
 const notifications = useNotificationStore()
+const fileFavorites = useFileFavoritesStore()
 
 const query = ref('')
 const activeIndex = ref(0)
 const inputRef = ref<HTMLInputElement | null>(null)
 
 const isDark = computed(() => settingsStore.effectiveTheme === 'dark')
+
+/* 当前所在仓库（仅仓库详情路由下可做文件名搜索） */
+const currentRepo = computed<{ owner: string; repo: string; fullName: string } | null>(() => {
+  const owner = String(route.params.owner ?? '')
+  const repo = String(route.params.repo ?? '')
+  return owner && repo ? { owner, repo, fullName: `${owner}/${repo}` } : null
+})
+const routeRef = computed(() => {
+  const ref = Array.isArray(route.query.ref) ? route.query.ref[0] : route.query.ref
+  return typeof ref === 'string' ? ref : ''
+})
+const currentTreeKey = computed(() => {
+  const ctx = currentRepo.value
+  const accountId = accountStore.currentAccountId || ''
+  return ctx ? `${accountId}:${ctx.fullName}:${routeRef.value}` : ''
+})
+
+/* 当前仓库递归文件树（按需加载，一次打开内缓存） */
+const treeEntries = ref<RepoTreeEntry[]>([])
+const treeLoading = ref(false)
+const treeLoadedKey = ref('')
+const treeRef = ref('')
+const defaultBranchCache = new Map<string, string>()
+let treeSeq = 0
+
+async function loadCurrentRepoTree() {
+  const accountId = accountStore.currentAccountId
+  const ctx = currentRepo.value
+  const key = currentTreeKey.value
+  if (!accountId || !ctx || !key || treeLoadedKey.value === key) return
+  const seq = ++treeSeq
+  treeLoading.value = true
+  try {
+    let ref = routeRef.value
+    if (!ref) {
+      const cacheKey = `${accountId}:${ctx.fullName}`
+      ref = defaultBranchCache.get(cacheKey) || ''
+      if (!ref) {
+        const info = await fetchRepo(accountId, ctx.owner, ctx.repo)
+        ref = info.defaultBranch || 'master'
+        defaultBranchCache.set(cacheKey, ref)
+      }
+    }
+    const result = await fetchRepoTree(accountId, ctx.owner, ctx.repo, ref)
+    if (seq !== treeSeq) return
+    treeEntries.value = result.items
+    treeRef.value = ref
+    treeLoadedKey.value = key
+  } catch {
+    if (seq === treeSeq) {
+      treeEntries.value = []
+      treeLoadedKey.value = key
+    }
+  } finally {
+    if (seq === treeSeq) treeLoading.value = false
+  }
+}
+
+/* 全部可访问仓库远程搜索（本地最近/收藏只覆盖少量仓库，需向服务端按关键词检索） */
+const remoteRepos = ref<Repo[]>([])
+const repoSearching = ref(false)
+let repoSearchSeq = 0
+let repoTimer: ReturnType<typeof setTimeout> | undefined
+let repoAbort: AbortController | null = null
+
+function cancelRepoSearch() {
+  if (repoTimer !== undefined) {
+    clearTimeout(repoTimer)
+    repoTimer = undefined
+  }
+  repoAbort?.abort()
+  repoAbort = null
+  repoSearchSeq++
+}
+
+function scheduleRepoSearch(raw: string) {
+  cancelRepoSearch()
+  const keyword = raw.trim()
+  const accountId = accountStore.currentAccountId
+  if (!keyword || !accountId) {
+    remoteRepos.value = []
+    repoSearching.value = false
+    return
+  }
+  const seq = repoSearchSeq
+  repoSearching.value = true
+  repoTimer = setTimeout(async () => {
+    repoTimer = undefined
+    const currentAccountId = accountStore.currentAccountId
+    if (!currentAccountId) {
+      if (seq === repoSearchSeq) repoSearching.value = false
+      return
+    }
+    const controller = new AbortController()
+    repoAbort = controller
+    try {
+      const result = await fetchUserRepos(
+        currentAccountId,
+        { q: keyword, page: 1, perPage: 20, sort: 'updated', direction: 'desc' },
+        controller.signal,
+      )
+      if (seq !== repoSearchSeq) return
+      remoteRepos.value = result.items
+    } catch {
+      if (seq === repoSearchSeq) remoteRepos.value = []
+    } finally {
+      if (seq === repoSearchSeq) repoSearching.value = false
+    }
+  }, 200)
+}
 
 function close() {
   emit('update:modelValue', false)
@@ -61,6 +179,13 @@ function close() {
 function navigate(path: string) {
   close()
   void router.push(path)
+}
+
+function navigateRepoFile(repoFullName: string, path: string, ref?: string) {
+  close()
+  const targetQuery: Record<string, string> = { tab: 'code', path }
+  if (ref) targetQuery.ref = ref
+  void router.push({ path: `/repos/${repoFullName}`, query: targetQuery })
 }
 
 const commands = computed<CommandItem[]>(() => {
@@ -152,22 +277,92 @@ const commands = computed<CommandItem[]>(() => {
   ]
 })
 
+const remoteRepoItems = computed<CommandItem[]>(() =>
+  remoteRepos.value.map((repo) => ({
+    id: `repo-remote:${repo.fullName}`,
+    group: 'repo',
+    label: repo.fullName,
+    sub: repo.description || '',
+    icon: FolderOpened,
+    keywords: `repo ${repo.owner} ${repo.name}`,
+    run: () => navigate(`/repos/${repo.fullName}`),
+  })),
+)
+
+/* 文件名搜索：本账号收藏文件/文件夹 + 当前仓库递归文件树 */
+const fileItems = computed<CommandItem[]>(() => {
+  const q = query.value.trim()
+  const accountId = accountStore.currentAccountId
+  if (!q || !accountId) return []
+  const items: CommandItem[] = []
+  const seen = new Set<string>()
+
+  const favMatches = rankFileMatches(
+    fileFavorites.listForAccount(accountId),
+    (fav) => fav.name,
+    (fav) => `${fav.repoFullName}/${fav.path}`,
+    q,
+    12,
+  )
+  for (const { item: fav } of favMatches) {
+    seen.add(`${fav.repoFullName}:${fav.path}`)
+    items.push({
+      id: `file-fav:${fav.id}`,
+      group: 'file',
+      label: fav.name,
+      sub: `${fav.repoFullName}/${fav.path}`,
+      icon: fav.kind === 'dir' ? Folder : Document,
+      keywords: `file ${fav.repoFullName} ${fav.path}`,
+      run: () => navigateRepoFile(fav.repoFullName, fav.path, fav.ref),
+    })
+  }
+
+  const repoCtx = currentRepo.value
+  if (repoCtx && treeLoadedKey.value === currentTreeKey.value) {
+    const files = treeEntries.value.filter((entry) => entry.type === 'file')
+    const treeMatches = rankFileMatches(files, (file) => file.name, (file) => file.path, q, 20)
+    for (const { item: file } of treeMatches) {
+      const key = `${repoCtx.fullName}:${file.path}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      items.push({
+        id: `file-tree:${key}`,
+        group: 'file',
+        label: file.name,
+        sub: file.path,
+        icon: Document,
+        keywords: `file ${file.path}`,
+        run: () => navigateRepoFile(repoCtx.fullName, file.path, treeRef.value),
+      })
+    }
+  }
+  return items
+})
+
 const filtered = computed<CommandItem[]>(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return commands.value
-  return commands.value.filter((item) =>
+  const base = commands.value.filter((item) =>
     `${item.label} ${item.sub ?? ''} ${item.keywords ?? ''} ${item.group}`.toLowerCase().includes(q),
   )
+  const seenRepos = new Set(base.filter((item) => item.group === 'repo').map((item) => item.label.toLowerCase()))
+  const remote = remoteRepoItems.value.filter((item) => !seenRepos.has(item.label.toLowerCase()))
+  return [...base, ...remote, ...fileItems.value]
 })
+
+const hasQuery = computed(() => query.value.trim().length > 0)
+const searching = computed(() => repoSearching.value || treeLoading.value)
 
 const grouped = computed(() => {
   const result: Array<{ key: CommandGroup; label: string; items: CommandItem[] }> = []
   const labels: Record<CommandGroup, string> = {
     page: t('common.commandNavigate'),
     action: t('common.commandActions'),
-    repo: t('common.commandRepos'),
+    repo: hasQuery.value ? t('common.commandReposSearch') : t('common.commandRepos'),
+    file: t('common.commandFiles'),
   }
-  for (const key of ['page', 'action', 'repo'] as CommandGroup[]) {
+  const order: CommandGroup[] = hasQuery.value ? ['page', 'action', 'repo', 'file'] : ['page', 'action', 'repo']
+  for (const key of order) {
     const items = filtered.value.filter((item) => item.group === key)
     if (items.length) result.push({ key, label: labels[key], items })
   }
@@ -204,15 +399,50 @@ function indexOfItem(item: CommandItem): number {
 watch(
   () => props.modelValue,
   (open) => {
-    if (!open) return
+    if (!open) {
+      cancelRepoSearch()
+      remoteRepos.value = []
+      repoSearching.value = false
+      if (!treeEntries.value.length) treeLoadedKey.value = ''
+      return
+    }
     query.value = ''
     activeIndex.value = 0
+    void fileFavorites.init()
     void nextTick(() => inputRef.value?.focus())
   },
 )
 
-watch(query, () => {
+watch(query, (value) => {
   activeIndex.value = 0
+  if (!props.modelValue) return
+  scheduleRepoSearch(value)
+  if (value.trim()) void loadCurrentRepoTree()
+})
+
+watch(currentTreeKey, () => {
+  treeSeq++
+  treeEntries.value = []
+  treeRef.value = ''
+  treeLoading.value = false
+  treeLoadedKey.value = ''
+  if (props.modelValue && query.value.trim()) void loadCurrentRepoTree()
+})
+
+watch(
+  () => accountStore.currentAccountId,
+  () => {
+    if (!props.modelValue) {
+      remoteRepos.value = []
+      return
+    }
+    scheduleRepoSearch(query.value)
+  },
+)
+
+onBeforeUnmount(() => {
+  cancelRepoSearch()
+  treeSeq++
 })
 </script>
 
@@ -236,7 +466,8 @@ watch(query, () => {
           <kbd class="gm-command-kbd">Esc</kbd>
         </div>
         <div class="gm-command-list" role="listbox">
-          <div v-if="!flatFiltered.length" class="gm-command-empty">{{ t('common.commandEmpty') }}</div>
+          <div v-if="!flatFiltered.length && !searching" class="gm-command-empty">{{ t('common.commandEmpty') }}</div>
+          <div v-else-if="!flatFiltered.length && searching" class="gm-command-empty">{{ t('common.commandSearching') }}</div>
           <template v-for="group in grouped" :key="group.key">
             <div class="gm-command-group">{{ group.label }}</div>
             <button

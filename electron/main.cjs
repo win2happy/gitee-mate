@@ -10,6 +10,7 @@ const {
   session,
   Menu,
   Tray,
+  nativeTheme,
 } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
@@ -303,7 +304,8 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     show: false,
-    backgroundColor: '#f5f6f8',
+    autoHideMenuBar: true,
+    backgroundColor: themeBackground(),
     title: 'GiteeMate',
     icon: APP_ICON,
     webPreferences: {
@@ -364,6 +366,119 @@ function createWindow() {
   })
   mainWindow.on('closed', () => {
     mainWindow = null
+  })
+}
+
+/* ============================== 应用菜单（跟随软件语言） ============================== */
+let appMenuLocale = ''
+const isMac = process.platform === 'darwin'
+
+function menuText(locale, zh, en) {
+  return locale === 'en-US' ? en : zh
+}
+
+function buildApplicationMenu(locale) {
+  const t = (zh, en) => menuText(locale, zh, en)
+  const template = []
+  if (isMac) {
+    template.push({
+      label: 'GiteeMate',
+      submenu: [
+        { role: 'about', label: t('关于 GiteeMate', 'About GiteeMate') },
+        { type: 'separator' },
+        { role: 'hide', label: t('隐藏 GiteeMate', 'Hide GiteeMate') },
+        { role: 'hideOthers', label: t('隐藏其他', 'Hide Others') },
+        { role: 'unhide', label: t('显示全部', 'Show All') },
+        { type: 'separator' },
+        { role: 'quit', label: t('退出 GiteeMate', 'Quit GiteeMate') },
+      ],
+    })
+  }
+  template.push(
+    {
+      label: t('文件', 'File'),
+      submenu: isMac
+        ? [{ role: 'close', label: t('关闭窗口', 'Close Window') }]
+        : [{ role: 'quit', label: t('退出', 'Quit') }],
+    },
+    {
+      label: t('编辑', 'Edit'),
+      submenu: [
+        { role: 'undo', label: t('撤销', 'Undo') },
+        { role: 'redo', label: t('重做', 'Redo') },
+        { type: 'separator' },
+        { role: 'cut', label: t('剪切', 'Cut') },
+        { role: 'copy', label: t('复制', 'Copy') },
+        { role: 'paste', label: t('粘贴', 'Paste') },
+        { role: 'selectAll', label: t('全选', 'Select All') },
+      ],
+    },
+    {
+      label: t('视图', 'View'),
+      submenu: [
+        { role: 'reload', label: t('重新加载', 'Reload') },
+        { role: 'forceReload', label: t('强制重新加载', 'Force Reload') },
+        { role: 'toggleDevTools', label: t('开发者工具', 'Developer Tools') },
+        { type: 'separator' },
+        { role: 'resetZoom', label: t('实际大小', 'Actual Size') },
+        { role: 'zoomIn', label: t('放大', 'Zoom In') },
+        { role: 'zoomOut', label: t('缩小', 'Zoom Out') },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: t('切换全屏', 'Toggle Full Screen') },
+      ],
+    },
+    {
+      label: t('窗口', 'Window'),
+      submenu: [
+        { role: 'minimize', label: t('最小化', 'Minimize') },
+        { role: 'close', label: t('关闭', 'Close') },
+      ],
+    },
+  )
+  return Menu.buildFromTemplate(template)
+}
+
+function applyApplicationMenu(locale) {
+  const next = String(locale || '').toLowerCase().startsWith('en') ? 'en-US' : 'zh-CN'
+  if (next === appMenuLocale && Menu.getApplicationMenu()) return
+  appMenuLocale = next
+  Menu.setApplicationMenu(buildApplicationMenu(next))
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed() || isMac) continue
+    // Windows/Linux 默认隐藏菜单栏，按 Alt 可查看本地化菜单，避免浅色菜单条常驻深色界面
+    win.setAutoHideMenuBar(true)
+    win.setMenuBarVisibility(false)
+  }
+}
+
+/* ============================== 主题同步（窗口边框/菜单/背景） ============================== */
+const THEME_BG = { light: '#f5f6f8', dark: '#101216' }
+
+function themeBackground() {
+  return nativeTheme.shouldUseDarkColors ? THEME_BG.dark : THEME_BG.light
+}
+
+function applyNativeTheme(mode) {
+  const source = mode === 'light' || mode === 'dark' ? mode : 'system'
+  nativeTheme.themeSource = source
+  const bg = themeBackground()
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.setBackgroundColor(bg)
+  }
+}
+
+function registerThemeIpc() {
+  ipcMain.on('app:setTheme', (_event, mode) => {
+    applyNativeTheme(mode)
+  })
+  ipcMain.on('app:setLocale', (_event, locale) => {
+    applyApplicationMenu(locale)
+  })
+  nativeTheme.on('updated', () => {
+    const bg = themeBackground()
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.setBackgroundColor(bg)
+    }
   })
 }
 
@@ -1576,6 +1691,8 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     ensureTmpDirs()
+    applyApplicationMenu('zh-CN')
+    registerThemeIpc()
     registerFileIpc()
     registerGitIpc()
     registerSshIpc()

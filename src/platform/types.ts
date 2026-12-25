@@ -5,6 +5,8 @@ import type {
   GitTaskProgress,
   GitVersionInfo,
   LocalRepoInfo,
+  ThemeMode,
+  LocaleCode,
 } from '@/shared/types'
 
 export type PlatformName = 'web' | 'desktop' | 'android'
@@ -70,6 +72,10 @@ export interface DesktopBridge {
   getTmpDir(): Promise<string>
   getDownloadsDir(): Promise<string>
   getSystemInfo(): Promise<Record<string, string>>
+  /** 同步桌面窗口标题栏/边框与背景色到指定主题；不支持的旧壳可缺省 */
+  setTheme?(mode: ThemeMode): void
+  /** 同步原生应用菜单语言；不支持的旧壳可缺省 */
+  setLocale?(locale: LocaleCode): void
   secureGet(key: string): Promise<string | null>
   secureSet(key: string, value: string): Promise<void>
   secureDelete(key: string): Promise<void>

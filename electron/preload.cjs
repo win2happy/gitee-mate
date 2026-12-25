@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('giteeMateDesktop', {
   getTmpDir: () => ipcRenderer.invoke('app:getTmpDir'),
   getDownloadsDir: () => ipcRenderer.invoke('app:getDownloadsDir'),
   getSystemInfo: () => ipcRenderer.invoke('app:getSystemInfo'),
+  setTheme: (mode) => ipcRenderer.send('app:setTheme', mode),
+  setLocale: (locale) => ipcRenderer.send('app:setLocale', locale),
 
   secureGet: (key) => ipcRenderer.invoke('secure:get', key),
   secureSet: (key, value) => ipcRenderer.invoke('secure:set', key, value),
