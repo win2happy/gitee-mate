@@ -184,6 +184,11 @@ onMounted(() => {
             <el-input-number v-model="retentionModel" :min="100" :max="20000" :step="100" />
             <div class="gm-small gm-tertiary">{{ t('ui.logsRetentionHint') }}</div>
           </div>
+          <div class="gm-flex-col" style="gap: 6px">
+            <label class="gm-small gm-muted">{{ t('ui.multiTabMode') }}</label>
+            <el-switch :model-value="settings.multiTab" @update:model-value="(v: any) => settingsStore.update({ multiTab: !!v })" />
+            <div class="gm-small gm-tertiary">{{ t('ui.multiTabModeHint') }}</div>
+          </div>
         </div>
         <div class="gm-flex-wrap gm-flex gm-mt-16">
           <el-button @click="router.push('/notifications')"><el-icon><Bell /></el-icon><span>{{ t('ui.notificationsPrefsLink') }}</span></el-button>

@@ -36,6 +36,7 @@ import { useDownloadStore } from '@/stores/download'
 import { openExternalUrl } from '@/platform/files'
 import DownloadPanel from '@/components/download/DownloadPanel.vue'
 import CommandPalette from '@/components/common/CommandPalette.vue'
+import PageTabs from '@/components/layout/PageTabs.vue'
 
 interface NavItem {
   route: string
@@ -335,6 +336,8 @@ onBeforeUnmount(() => {
         <el-icon><Warning /></el-icon>
         {{ t('dashboard.offlineDesc') }}
       </div>
+
+      <PageTabs />
 
       <main id="main-content" ref="mainContent" class="gm-content" tabindex="-1">
         <div class="gm-content-inner">

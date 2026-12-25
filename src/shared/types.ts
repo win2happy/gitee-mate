@@ -664,6 +664,8 @@ export interface Settings {
   density: 'compact' | 'comfortable'
   fontSize: 'small' | 'medium' | 'large'
   sidebarCollapsed: boolean
+  /** 多标签页模式：默认 false（单标签页打开） */
+  multiTab: boolean
   cacheTtlMinutes: number
   notificationPrefs: NotificationPrefs
   downloadDir: string

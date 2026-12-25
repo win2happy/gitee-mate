@@ -44,7 +44,7 @@ function installHorizontalWheel() {
     (event) => {
       if (event.defaultPrevented || event.ctrlKey) return
       const target = event.target as HTMLElement | null
-      const scroller = target?.closest?.('.gm-tabs, .gm-fav-bar, .gm-code-crumbs') as HTMLElement | null
+      const scroller = target?.closest?.('.gm-tabs, .gm-page-tabs, .gm-fav-bar, .gm-code-crumbs') as HTMLElement | null
       if (!scroller) return
       if (scroller.scrollWidth <= scroller.clientWidth + 1) return
       if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
