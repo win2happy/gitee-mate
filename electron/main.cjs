@@ -349,9 +349,14 @@ function createWindow() {
       "connect-src 'self' https://gitee.com https://*.gitee.com",
       "object-src 'none'",
       "base-uri 'none'",
-      "frame-src 'none'",
+      "frame-src 'self' file:",
     ].join('; ')
     mainWindow.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+      // 仅对应用主文档注入严格 CSP；HTML 预览宿主页需要执行内联引导脚本并由 iframe 加载同目录预览页
+      if (details.url.endsWith('/html-preview.html')) {
+        callback({ responseHeaders: details.responseHeaders })
+        return
+      }
       const headers = { ...(details.responseHeaders || {}), 'Content-Security-Policy': [csp] }
       callback({ responseHeaders: headers })
     })

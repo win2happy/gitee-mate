@@ -2,6 +2,7 @@ import {
   normalizeHexColor,
   parseDate,
 } from '@/shared/format'
+import { normalizeGiteeAssetUrl } from '@/shared/url'
 import type {
   Branch,
   CheckRun,
@@ -67,7 +68,7 @@ export function mapUser(raw: unknown): GiteeUserBasic {
     id: num(r.id),
     login: str(r.login ?? r.username ?? r.name),
     name: str(r.name) || undefined,
-    avatarUrl: str(r.avatar_url) || undefined,
+    avatarUrl: normalizeGiteeAssetUrl(r.avatar_url),
     htmlUrl: str(r.html_url) || undefined,
   }
 }
@@ -526,7 +527,7 @@ export function mapCollaborator(raw: unknown): Collaborator {
   return {
     login: str(r.login ?? r.username),
     name: str(r.name) || undefined,
-    avatarUrl: str(r.avatar_url) || undefined,
+    avatarUrl: normalizeGiteeAssetUrl(r.avatar_url),
     htmlUrl: str(r.html_url) || undefined,
     permission: permission || undefined,
     rawPermission: typeof permRaw === 'string' ? permRaw : undefined,

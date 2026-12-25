@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mapRepo } from '@/api/mappers'
+import { mapRepo, mapUser } from '@/api/mappers'
 
 describe('mapRepo 仓库路径映射', () => {
   it('企业仓库以 namespace.path 作为 owner、path 作为 name，不使用 owner.login 与显示名', () => {
@@ -37,5 +37,13 @@ describe('mapRepo 仓库路径映射', () => {
     expect(repo.name).toBe('demo')
     expect(repo.fullName).toBe('acme/demo')
     expect(repo.sshUrl).toBe('git@gitee.com:acme/demo.git')
+  })
+})
+
+describe('mapUser 头像地址规范化', () => {
+  it('企业默认头像相对地址转为 https://gitee.com/assets/no_portrait.png，避免桌面端解析成本地文件', () => {
+    expect(mapUser({ login: 'gzaoxun', avatar_url: 'assets/no_portrait.png#GZAOXUN-gzaoxun' }).avatarUrl).toBe('https://gitee.com/assets/no_portrait.png')
+    expect(mapUser({ login: 'gzaoxun', avatar_url: 'no_portrait.png#GZAOXUN-gzaoxun' }).avatarUrl).toBe('https://gitee.com/assets/no_portrait.png')
+    expect(mapUser({ login: 'alice', avatar_url: 'https://gitee.com/avatars/1.png' }).avatarUrl).toBe('https://gitee.com/avatars/1.png')
   })
 })
