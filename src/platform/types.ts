@@ -5,6 +5,7 @@ import type {
   GitTaskProgress,
   GitVersionInfo,
   LocalRepoInfo,
+  LocalFilePreview,
   ThemeMode,
   LocaleCode,
 } from '@/shared/types'
@@ -87,6 +88,8 @@ export interface DesktopBridge {
   isDirectoryEmpty(path: string): Promise<boolean>
   ensureDir(path: string): Promise<void>
   readTextFile(path: string, maxBytes?: number): Promise<string>
+  /** 读取本地文件用于预览：自动区分文本、图片、二进制与超限；不支持的旧壳可缺省 */
+  readFilePreview?(path: string, maxBytes?: number): Promise<LocalFilePreview>
   openPath(path: string): Promise<string>
   showItemInFolder(path: string): Promise<void>
   openExternal(url: string): Promise<void>

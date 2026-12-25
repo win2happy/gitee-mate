@@ -492,9 +492,13 @@ export interface LocalRepo {
   userEmail?: string
 }
 
+export type GitRepoOperation = '' | 'merge' | 'rebase' | 'cherry-pick' | 'revert'
+
 export interface LocalGitStatus {
   branch: string
   detached: boolean
+  /** 当前进行中的多步 Git 操作（合并/变基/拣选/撤销） */
+  operation?: GitRepoOperation
   upstream?: string
   ahead: number
   behind: number
@@ -525,6 +529,64 @@ export interface GitBranch {
   commitSha: string
   upstream?: string
   subject?: string
+}
+
+export interface GitTag {
+  name: string
+  sha: string
+  date?: string
+  subject?: string
+  annotated: boolean
+}
+
+export interface GitRemoteBranch {
+  name: string
+  localName: string
+  sha: string
+  subject?: string
+}
+
+export interface GitCommitFilter {
+  path?: string
+  author?: string
+  keyword?: string
+}
+
+export interface GitBlameLine {
+  sha: string
+  line: number
+  author: string
+  time?: number
+  summary?: string
+  content: string
+}
+
+export interface GitBlameResult {
+  file: string
+  rev?: string
+  lines: GitBlameLine[]
+  truncated?: boolean
+}
+
+export interface GitIgnoreResult {
+  pattern: string
+  file: string
+  added: boolean
+}
+
+export interface GitStash {
+  /** stash@{n} 形式的引用 */
+  ref: string
+  sha: string
+  date?: string
+  message: string
+}
+
+export interface GitStashFile {
+  path: string
+  /** 变更类型（M/A/D/R100 等，来自 git stash show --name-status） */
+  status: string
+  origPath?: string
 }
 
 export interface GitCommit {
@@ -562,6 +624,16 @@ export interface GitTaskProgress {
   taskId: string
   stream: 'stdout' | 'stderr'
   text: string
+}
+
+export interface LocalFilePreview {
+  /** text：UTF-8 文本；image：图片 data URL；binary：二进制不可预览；too-large：超出预览大小上限 */
+  kind: 'text' | 'image' | 'binary' | 'too-large'
+  size: number
+  mime?: string
+  text?: string
+  dataUrl?: string
+  limit?: number
 }
 
 export interface LocalRepoInfo {

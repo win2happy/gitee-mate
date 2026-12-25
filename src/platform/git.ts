@@ -1,4 +1,4 @@
-import type { GitResult, GitTaskProgress, GitVersionInfo } from '@/shared/types'
+import type { GitResult, GitTaskProgress, GitVersionInfo, LocalFilePreview } from '@/shared/types'
 import { desktopBridge, type GitRunLogPayload } from './types'
 import { GiteeApiError } from '@/shared/errors'
 
@@ -109,4 +109,21 @@ export async function scanSshHost(host = 'gitee.com'): Promise<{ host: string; f
     return { host, fingerprint: '', known: false, error: 'UNSUPPORTED' }
   }
   return bridge.sshScanHost(host)
+}
+
+/** 将仓库相对路径（Git 使用 / 分隔）拼接到本地仓库根目录，保持当前系统分隔符 */
+export function resolveLocalRepoFile(repoPath: string, relativePath: string): string {
+  const sep = repoPath.includes('\\') && !repoPath.includes('/') ? '\\' : '/'
+  const root = repoPath.replace(/[\\/]+$/, '')
+  const rel = relativePath.replace(/^[\\/]+/, '').split(/[\\/]+/).join(sep)
+  return `${root}${sep}${rel}`
+}
+
+/** 读取本地仓库文件用于内容预览（文本/图片/二进制/超限） */
+export async function readLocalFilePreview(absPath: string, maxBytes?: number): Promise<LocalFilePreview> {
+  const bridge = desktopBridge()
+  if (!bridge?.readFilePreview) {
+    throw new GiteeApiError({ code: 'UNSUPPORTED', message: '本地文件预览仅在桌面端可用' })
+  }
+  return bridge.readFilePreview(absPath, maxBytes)
 }

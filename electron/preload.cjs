@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('giteeMateDesktop', {
   isDirectoryEmpty: (targetPath) => ipcRenderer.invoke('fs:isDirectoryEmpty', targetPath),
   ensureDir: (targetPath) => ipcRenderer.invoke('fs:ensureDir', targetPath),
   readTextFile: (targetPath, maxBytes) => ipcRenderer.invoke('fs:readTextFile', { path: targetPath, maxBytes }),
+  readFilePreview: (targetPath, maxBytes) => ipcRenderer.invoke('fs:readFilePreview', { path: targetPath, maxBytes }),
   openPath: (targetPath) => ipcRenderer.invoke('fs:openPath', targetPath),
   showItemInFolder: (targetPath) => ipcRenderer.invoke('fs:showItemInFolder', targetPath),
   saveTextFile: (defaultName, content) => ipcRenderer.invoke('fs:saveTextFile', { defaultName, content }),

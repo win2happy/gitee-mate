@@ -2,22 +2,25 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Connection, Plus, FolderOpened, Refresh, Link, Delete, Download, Monitor } from '@element-plus/icons-vue'
+import { Connection, FolderOpened, Refresh, Link, Delete, Download, Monitor } from '@element-plus/icons-vue'
 import type { Repo } from '@/shared/types'
 import { fetchUserRepos } from '@/api/gitee'
 import { useLocalGitStore, repoNameFromUrl } from '@/stores/localGit'
+import { useGitFileGroupsStore } from '@/stores/gitFileGroups'
 import { useAccountStore } from '@/stores/account'
 import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
 import { chooseDirectory, openLocalPath } from '@/platform/git'
 import { desktopBridge, isDesktop } from '@/platform/types'
 import LocalWorkspace from '@/components/git/LocalWorkspace.vue'
+import GitCommandReferenceButton from '@/components/git/GitCommandReferenceButton.vue'
 import StateBlock from '@/components/common/StateBlock.vue'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const git = useLocalGitStore()
+const fileGroups = useGitFileGroupsStore()
 const accountStore = useAccountStore()
 const settingsStore = useSettingsStore()
 const ui = useUiStore()
@@ -184,6 +187,7 @@ async function openFolder(path: string) {
 
 async function unlink(repo: { id: string }) {
   await git.unlink(repo.id)
+  fileGroups.clearRepo(repo.id)
   if (git.selectedId && route.query.id !== git.selectedId) void router.replace({ path: '/local-repos', query: { id: git.selectedId } })
 }
 
@@ -220,6 +224,7 @@ onMounted(async () => {
         <p class="gm-page-subtitle">{{ t('git.subtitle') }}</p>
       </div>
       <div class="gm-page-actions">
+        <GitCommandReferenceButton />
         <el-button :loading="git.envLoading" @click="refreshAll"><el-icon><Refresh /></el-icon><span>{{ t('git.refreshAll') }}</span></el-button>
         <el-button :loading="linking" :disabled="!desktop" @click="chooseRepoDirAndLink"><el-icon><Link /></el-icon><span>{{ t('git.linkExisting') }}</span></el-button>
         <el-button type="primary" :disabled="!desktop" @click="openCloneDialog"><el-icon><Download /></el-icon><span>{{ t('git.clone') }}</span></el-button>
@@ -237,18 +242,12 @@ onMounted(async () => {
           <span v-if="!desktop" class="gm-chip warning"><el-icon><Monitor /></el-icon>{{ t('common.desktopOnly') }}</span>
         </div>
       </div>
-      <div class="gm-flex-wrap gm-flex">
-        <span v-for="repo in git.localRepos" :key="repo.id" class="gm-chip primary">{{ repo.repoFullName }}</span>
-        <span v-if="!git.localRepos.length" class="gm-small gm-muted">{{ t('git.emptyHint') }}</span>
-      </div>
-      <div class="gm-small gm-tertiary gm-mt-8">{{ t('git.envHint') }}</div>
     </div>
 
     <div class="gm-local-grid">
       <div class="gm-card" style="min-width: 0">
         <div class="gm-card-title">
           <span>{{ t('git.localRepos') }}（{{ git.localRepos.length }}）</span>
-          <el-button size="small" type="primary" :disabled="!desktop" @click="openCloneDialog"><el-icon><Plus /></el-icon><span>{{ t('git.clone') }}</span></el-button>
         </div>
         <StateBlock :empty="!git.localRepos.length" :empty-text="t('git.empty')" :empty-hint="t('git.emptyHint')">
           <template #empty>

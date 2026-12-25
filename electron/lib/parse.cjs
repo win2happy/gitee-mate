@@ -125,4 +125,173 @@ function parseCommitLog(rawStdout) {
     })
 }
 
-module.exports = { parseStatusPorcelain, parseBranchRefs, parseCommitLog }
+/** 解析 `git stash list --format=%gd%x1f%H%x1f%aI%x1f%gs` */
+function parseStashList(rawOutput) {
+  return String(rawOutput || '')
+    .split('\n')
+    .map((line) => line.replace(/\r$/, ''))
+    .filter((line) => line.trim())
+    .map((line) => {
+      const fields = line.split('\x1f')
+      return {
+        ref: fields[0] || '',
+        sha: fields[1] || '',
+        date: fields[2] || undefined,
+        message: fields.slice(3).join('\x1f') || '',
+      }
+    })
+    .filter((entry) => /^stash@\{\d+\}$/.test(entry.ref))
+}
+
+/** 解析 `git stash show --name-status --format= <ref>` */
+function parseStashFiles(rawOutput) {
+  return String(rawOutput || '')
+    .split('\n')
+    .map((line) => line.replace(/\r$/, ''))
+    .filter((line) => line.trim())
+    .map((line) => {
+      const fields = line.split('\t')
+      const status = (fields[0] || '').trim()
+      if (!status || fields.length < 2) return null
+      if (fields.length >= 3) return { status, path: fields[2] || '', origPath: fields[1] || undefined }
+      return { status, path: fields[1] || '' }
+    })
+    .filter((entry) => entry && entry.path)
+}
+
+/** 解析 `git status --porcelain=v1 --ignored=matching -z` 中的被忽略条目 */
+function parseIgnoredFiles(rawStdout) {
+  const tokens = String(rawStdout || '').split('\u0000')
+  const result = []
+  for (const token of tokens) {
+    if (!token || !token.startsWith('!! ')) continue
+    const filePath = token.slice(3)
+    if (filePath) result.push(filePath)
+  }
+  return result
+}
+
+/** 解析 `git blame --line-porcelain [rev] -- <file>`，最多返回 limit 行 */
+function parseBlamePorcelain(rawStdout, limit = 2000) {
+  const lines = String(rawStdout || '').split('\n')
+  const result = []
+  let truncated = false
+  let i = 0
+  while (i < lines.length) {
+    const header = lines[i]
+    const match = header.match(/^([0-9a-f]{40,64}) \d+ (\d+)(?: \d+)?$/)
+    if (!match) {
+      i++
+      continue
+    }
+    const entry = { sha: match[1], line: Number(match[2]), author: '', time: undefined, summary: '', content: '' }
+    i++
+    while (i < lines.length && !lines[i].startsWith('\t')) {
+      const meta = lines[i]
+      if (meta.startsWith('author ')) entry.author = meta.slice(7)
+      else if (meta.startsWith('author-time ')) {
+        const ts = Number(meta.slice(12))
+        if (Number.isFinite(ts)) entry.time = ts
+      } else if (meta.startsWith('summary ')) entry.summary = meta.slice(8)
+      i++
+    }
+    if (i < lines.length && lines[i].startsWith('\t')) {
+      entry.content = lines[i].slice(1)
+      i++
+    }
+    result.push(entry)
+    if (result.length >= limit) {
+      truncated = i < lines.length
+      break
+    }
+  }
+  return { lines: result, truncated }
+}
+
+/** 解析 `git for-each-ref refs/tags --format=%(refname:short)%x1f%(objectname)%x1f%(*objectname)%x1f%(creatordate:iso-strict)%x1f%(subject)` */
+function parseTagRefs(rawStdout) {
+  return String(rawStdout || '')
+    .split('\n')
+    .map((line) => line.replace(/\r$/, ''))
+    .filter((line) => line.trim())
+    .map((line) => {
+      const fields = line.split('\x1f')
+      const peeled = fields[2] || ''
+      return {
+        name: fields[0] || '',
+        sha: peeled || fields[1] || '',
+        date: fields[3] || undefined,
+        subject: fields[4] || '',
+        annotated: !!peeled,
+      }
+    })
+    .filter((tag) => tag.name)
+}
+
+/** 解析 `git for-each-ref refs/remotes --format=%(refname:short)%x1f%(objectname)%x1f%(subject)` */
+function parseRemoteBranches(rawStdout) {
+  return String(rawStdout || '')
+    .split('\n')
+    .map((line) => line.replace(/\r$/, ''))
+    .filter((line) => line.trim())
+    .map((line) => {
+      const fields = line.split('\x1f')
+      return {
+        name: fields[0] || '',
+        sha: fields[1] || '',
+        subject: fields[2] || '',
+        localName: (fields[0] || '').split('/').slice(1).join('/'),
+      }
+    })
+    .filter((branch) => branch.name && branch.name.includes('/') && !branch.name.endsWith('/HEAD'))
+}
+
+/** 将统一 diff 拆分为文件块与各自 hunk（用于按块暂存/丢弃） */
+function splitUnifiedDiff(patch) {
+  const lines = String(patch || '').replace(/\r\n/g, '\n').split('\n')
+  while (lines.length && lines[lines.length - 1] === '') lines.pop()
+  const sections = []
+  let current = null
+  let inHunk = false
+  for (const line of lines) {
+    if (line.startsWith('diff --git ')) {
+      if (current) {
+        if (current.currentHunk) current.hunks.push(current.currentHunk.join('\n'))
+        sections.push(current)
+      }
+      current = { headerLines: [line], hunks: [], currentHunk: null }
+      inHunk = false
+      continue
+    }
+    if (!current) continue
+    if (line.startsWith('@@')) {
+      if (current.currentHunk) current.hunks.push(current.currentHunk.join('\n'))
+      current.currentHunk = [line]
+      inHunk = true
+      continue
+    }
+    if (inHunk && current.currentHunk) {
+      current.currentHunk.push(line)
+      continue
+    }
+    current.headerLines.push(line)
+  }
+  if (current) {
+    if (current.currentHunk) current.hunks.push(current.currentHunk.join('\n'))
+    sections.push(current)
+  }
+  return sections.map((section) => ({ header: section.headerLines.join('\n'), hunks: section.hunks }))
+}
+
+module.exports = {
+  parseStatusPorcelain,
+  parseBranchRefs,
+  parseCommitLog,
+  parseStashList,
+  parseStashFiles,
+  parseIgnoredFiles,
+  parseBlamePorcelain,
+  parseTagRefs,
+  parseRemoteBranches,
+  splitUnifiedDiff,
+}
