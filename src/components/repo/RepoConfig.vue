@@ -508,10 +508,10 @@ async function deleteCurrentRepo() {
   basicError.value = ''
   try {
     await deleteRepo(accountId.value, props.owner, props.repoName)
-    const cacheResources = ['repos', 'repo', 'contents', 'commits', 'branches', 'issues', 'pulls', 'releases']
+    const cacheResources = ['repos', 'repo-count', 'repo', 'contents', 'commits', 'branches', 'issues', 'pulls', 'releases']
     await Promise.all(
       cacheResources.map((resource) =>
-        resource === 'repos'
+        resource === 'repos' || resource === 'repo-count'
           ? invalidateCache(accountId.value as string, { resource })
           : invalidateCache(accountId.value as string, { resource, repoFullName: fullName.value }),
       ),

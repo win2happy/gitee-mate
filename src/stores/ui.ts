@@ -8,6 +8,7 @@ export const useUiStore = defineStore('ui', {
     online: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
     mobileNavOpen: false,
     downloadPanelOpen: false,
+    commandPaletteOpen: false,
     listenersBound: false,
     globalError: '' as string,
     lastOnlineChangeAt: 0,
@@ -52,6 +53,9 @@ export const useUiStore = defineStore('ui', {
     },
     toggleDownloadPanel(force?: boolean) {
       this.downloadPanelOpen = force === undefined ? !this.downloadPanelOpen : force
+    },
+    openCommandPalette(force = true) {
+      this.commandPaletteOpen = force
     },
   },
 })

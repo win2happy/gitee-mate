@@ -1,19 +1,60 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { DownloadTask } from '@/shared/types'
 import { formatBytes, formatEta } from '@/shared/format'
 import { useDownloadStore } from '@/stores/download'
+import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
 import { isAndroid as isAndroidPlatform } from '@/platform/types'
+import { getDefaultDownloadDir } from '@/platform/downloader'
 
 defineEmits<{ (e: 'close'): void }>()
 
 const { t } = useI18n()
 const store = useDownloadStore()
+const settings = useSettingsStore()
 const ui = useUiStore()
 
 const tasks = computed(() => store.sortedTasks)
+const filter = ref<'all' | 'active' | 'success' | 'failed'>('all')
+const downloadDir = ref('')
+
+const visibleTasks = computed(() => {
+  if (filter.value === 'all') return tasks.value
+  if (filter.value === 'active') return tasks.value.filter((task) => ['queued', 'downloading', 'paused'].includes(task.status))
+  if (filter.value === 'success') return tasks.value.filter((task) => task.status === 'success')
+  return tasks.value.filter((task) => ['failed', 'canceled'].includes(task.status))
+})
+
+const summary = computed(() => {
+  let success = 0
+  let bytes = 0
+  for (const task of tasks.value) {
+    if (task.status === 'success') success++
+    bytes += task.status === 'success' ? task.totalBytes ?? task.downloadedBytes : task.downloadedBytes
+  }
+  return { total: tasks.value.length, success, bytes }
+})
+
+const filterOptions = computed(() => [
+  { value: 'all' as const, label: t('download.filterAll') },
+  { value: 'active' as const, label: t('download.filterActive') },
+  { value: 'success' as const, label: t('download.filterSuccess') },
+  { value: 'failed' as const, label: t('download.filterFailed') },
+])
+
+onMounted(async () => {
+  try {
+    if (isDesktop()) {
+      downloadDir.value = (settings.settings.downloadDir || (await getDefaultDownloadDir())).replace(/[\\/]+$/, '')
+    } else if (isAndroidPlatform()) {
+      downloadDir.value = window.giteeMateAndroid?.getDownloadDir?.() || ''
+    }
+  } catch {
+    downloadDir.value = ''
+  }
+})
 
 const statusType: Record<DownloadTask['status'], 'primary' | 'success' | 'warning' | 'danger' | 'info'> = {
   queued: 'info',
@@ -111,13 +152,29 @@ async function handleRetry(task: DownloadTask) {
       </el-button>
     </div>
 
+    <div v-if="tasks.length" class="gm-flex-col" style="gap: 8px">
+      <div class="gm-flex-wrap gm-flex gm-small gm-muted" style="gap: 4px 12px">
+        <span>{{ t('download.summaryTotal', { count: summary.total }) }}</span>
+        <span>{{ t('download.summaryCompleted', { count: summary.success }) }}</span>
+        <span>{{ t('download.summarySize', { size: formatBytes(summary.bytes) }) }}</span>
+      </div>
+      <div v-if="downloadDir" class="gm-small gm-tertiary gm-ellipsis" :title="downloadDir">{{ t('download.downloadDirPath', { path: downloadDir }) }}</div>
+      <div class="gm-segmented" role="group" :aria-label="t('download.filterLabel')">
+        <button v-for="opt in filterOptions" :key="opt.value" type="button" :class="{ active: filter === opt.value }" @click="filter = opt.value">{{ opt.label }}</button>
+      </div>
+    </div>
+
     <div v-if="!tasks.length" class="gm-empty" style="flex: 1; display: flex; flex-direction: column; justify-content: center">
       <el-icon class="gm-empty-icon"><Download /></el-icon>
       <p>{{ t('download.empty') }}</p>
     </div>
 
+    <div v-else-if="!visibleTasks.length" class="gm-empty" style="flex: 1; display: flex; flex-direction: column; justify-content: center">
+      <p>{{ t('download.filterEmpty') }}</p>
+    </div>
+
     <div v-else class="gm-flex-col" style="gap: 10px; overflow-y: auto; flex: 1; padding-right: 2px">
-      <div v-for="task in tasks" :key="task.id" class="gm-card" style="padding: 12px; box-shadow: none">
+      <div v-for="task in visibleTasks" :key="task.id" class="gm-card" style="padding: 12px; box-shadow: none">
         <div class="gm-flex-between" style="align-items: flex-start">
           <div class="gm-grow">
             <div class="gm-flex" style="align-items: flex-start; gap: 6px">

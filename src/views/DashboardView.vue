@@ -6,6 +6,7 @@ import { Bell, Box, FolderOpened, Folder, Search, Setting, Document, Star, Plus,
 import type { FileFavoriteEntry, Issue, NotificationItem } from '@/shared/types'
 import { formatDateTime, formatRelative, formatBytes } from '@/shared/format'
 import { fetchRepoTotal, fetchUserIssues } from '@/api/gitee'
+import { cachedFetch } from '@/storage/cache'
 import { useAccountStore } from '@/stores/account'
 import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
@@ -108,7 +109,7 @@ async function loadTodo() {
   }
 }
 
-async function loadRepoTotal() {
+async function loadRepoTotal(force = false) {
   const id = accountId.value
   if (!id) {
     repoTotal.value = null
@@ -116,10 +117,19 @@ async function loadRepoTotal() {
   }
   repoTotalLoading.value = true
   try {
-    const total = await fetchRepoTotal(id)
-    if (accountId.value === id) repoTotal.value = total
+    const minutes = accountStore.currentAccount?.cacheTtlMinutes ?? settingsStore.settings.cacheTtlMinutes
+    const result = await cachedFetch<number>({
+      accountId: id,
+      resource: 'repo-count',
+      query: {},
+      ttlMs: Math.max(60_000, (Number(minutes) || 0) * 60 * 1000),
+      force,
+      allowStale: true,
+      fetcher: () => fetchRepoTotal(id),
+    })
+    if (accountId.value === id) repoTotal.value = result.data
   } catch {
-    if (accountId.value === id) repoTotal.value = null
+    if (accountId.value === id && repoTotal.value === null) repoTotal.value = null
   } finally {
     if (accountId.value === id) repoTotalLoading.value = false
   }
@@ -128,7 +138,7 @@ async function loadRepoTotal() {
 async function loadAll(force = false) {
   if (!accountId.value) return
   await Promise.all([library.init(), fileFavorites.init()])
-  const tasks: Promise<unknown>[] = [loadTodo(), loadRepoTotal()]
+  const tasks: Promise<unknown>[] = [loadTodo(), loadRepoTotal(force)]
   if (!notifications.loadedAt || force) {
     tasks.push(notifications.refresh(true, { skipNotify: true }))
   }
@@ -254,6 +264,7 @@ onMounted(() => {
         <div class="gm-card-title">{{ t('dashboard.quickActions') }}</div>
         <div class="gm-flex-wrap gm-flex" style="gap: 8px">
           <el-button @click="router.push('/repos')"><el-icon><FolderOpened /></el-icon><span>{{ t('dashboard.openRepos') }}</span></el-button>
+          <el-button @click="ui.openCommandPalette(true)"><el-icon><Search /></el-icon><span>{{ t('dashboard.openCommand') }}</span></el-button>
           <el-button @click="router.push('/search')"><el-icon><Search /></el-icon><span>{{ t('dashboard.openSearch') }}</span></el-button>
           <el-button @click="router.push('/notifications')"><el-icon><Bell /></el-icon><span>{{ t('dashboard.openNotifications') }}</span></el-button>
           <el-button @click="router.push('/settings')"><el-icon><Setting /></el-icon><span>{{ t('dashboard.openSettings') }}</span></el-button>

@@ -7,6 +7,8 @@ import type { Repo } from '@/shared/types'
 import { createRepo, type RepoCreateTarget } from '@/api/gitee'
 import { toGiteeApiError } from '@/shared/errors'
 import { useAccountStore } from '@/stores/account'
+import { useUiStore } from '@/stores/ui'
+import { useFormDraft } from '@/composables/useFormDraft'
 
 interface OrgChoice {
   login: string
@@ -18,6 +20,7 @@ const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void; (e: '
 
 const { t } = useI18n()
 const accountStore = useAccountStore()
+const ui = useUiStore()
 
 const visible = computed({
   get: () => props.modelValue,
@@ -44,6 +47,8 @@ const form = reactive({
 
 const submitting = ref(false)
 const error = ref('')
+
+const draft = useFormDraft(() => `${accountStore.currentAccountId || 'guest'}:create-repo`, form)
 
 const pathError = computed(() => {
   // 路径留空时将与仓库名称一致，因此需要同时校验名称能否作为合法路径
@@ -81,6 +86,8 @@ watch(
   (open) => {
     if (open) {
       error.value = ''
+      draft.markClean()
+      if (draft.restore()) ui.info(t('common.draftRestored'))
       // 组织列表异步加载完成后，若当前选择已不存在则回到个人空间
       if (form.target !== '__user__' && !props.orgs.some((item) => item.login === form.target)) form.target = '__user__'
     }
@@ -140,6 +147,7 @@ async function submit() {
     })
     visible.value = false
     resetForm()
+    draft.clear()
     emit('created', repo)
   } catch (err) {
     const apiError = toGiteeApiError(err)

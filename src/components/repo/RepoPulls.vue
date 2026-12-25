@@ -33,6 +33,8 @@ import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
 import { useLogStore } from '@/stores/log'
 import { usePagedList } from '@/composables/usePagedList'
+import { useFormDraft } from '@/composables/useFormDraft'
+import { usePersistentState } from '@/composables/usePersistentState'
 import { openExternalUrl } from '@/platform/files'
 import MarkdownView from '@/components/common/MarkdownView.vue'
 import DiffView from '@/components/common/DiffView.vue'
@@ -64,7 +66,7 @@ const detailNumber = computed(() => Number(route.query.number ?? 0))
 
 /** 高级筛选默认收起，只保留一行搜索、状态选择与筛选按钮 */
 const showFilters = ref(false)
-const filters = reactive({
+const defaultPullFilters = () => ({
   state: 'open',
   author: '',
   assignee: '',
@@ -77,6 +79,8 @@ const filters = reactive({
   direction: 'desc' as 'asc' | 'desc',
   keyword: '',
 })
+const filters = reactive(defaultPullFilters())
+usePersistentState(() => `${accountId.value || 'guest'}:pulls:${fullName.value}`, filters, defaultPullFilters)
 
 function ttlMs(): number {
   const minutes = accountStore.currentAccount?.cacheTtlMinutes ?? settingsStore.settings.cacheTtlMinutes
@@ -229,6 +233,9 @@ async function loadDetail(force = false) {
       fetcher: () => fetchPull(accountId.value, props.owner, props.repoName, detailNumber.value),
     })
     pull.value = result.data
+    commentBody.value = ''
+    commentDraft.markClean()
+    if (commentDraft.restore()) ui.info(t('common.draftRestored'))
     await loadComments()
   } catch (err) {
     const apiError = toGiteeApiError(err)
@@ -376,6 +383,71 @@ function resetFilters() {
   filters.keyword = ''
 }
 
+/* ---------------- 批量操作 ---------------- */
+const selectedPullNumbers = ref<number[]>([])
+const batchBusy = ref(false)
+const allPullsSelected = computed(() => filteredItems.value.length > 0 && filteredItems.value.every((item) => selectedPullNumbers.value.includes(item.number)))
+const somePullsSelected = computed(() => selectedPullNumbers.value.length > 0 && !allPullsSelected.value)
+
+function toggleSelectPull(number: number, checked: boolean) {
+  if (checked) {
+    if (!selectedPullNumbers.value.includes(number)) selectedPullNumbers.value = [...selectedPullNumbers.value, number]
+  } else {
+    selectedPullNumbers.value = selectedPullNumbers.value.filter((n) => n !== number)
+  }
+}
+
+function toggleSelectAllPulls(checked: boolean) {
+  selectedPullNumbers.value = checked ? filteredItems.value.map((item) => item.number) : []
+}
+
+function clearPullSelection() {
+  selectedPullNumbers.value = []
+}
+
+async function batchUpdatePullState(close: boolean) {
+  if (!accountId.value || !selectedPullNumbers.value.length || batchBusy.value) return
+  const count = selectedPullNumbers.value.length
+  try {
+    await ElMessageBox.confirm(
+      t(close ? 'common.batchCloseConfirm' : 'common.batchReopenConfirm', { count }),
+      t('common.batchConfirmTitle'),
+      { type: 'warning', confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel') },
+    )
+  } catch {
+    return
+  }
+  batchBusy.value = true
+  let success = 0
+  let failed = 0
+  for (const number of [...selectedPullNumbers.value]) {
+    try {
+      await updatePull(accountId.value, props.owner, props.repoName, number, { state: close ? 'closed' : 'open' })
+      success++
+      await logStore.logOperation({
+        module: 'repo',
+        action: close ? 'pull.batch.close' : 'pull.batch.reopen',
+        result: 'success',
+        message: `${close ? '关闭' : '重新打开'} Pull Request ${fullName.value}#${number}`,
+        accountId: accountId.value,
+      })
+    } catch {
+      failed++
+    }
+  }
+  if (failed) ui.warn(t('common.batchSuccess', { success, failed }))
+  else ui.success(t('common.batchSuccess', { success, failed }))
+  clearPullSelection()
+  batchBusy.value = false
+  await refreshDetail(true)
+  await list.refresh()
+}
+
+watch(
+  () => [accountStore.currentAccountId, props.owner, props.repoName, filters.state, filters.keyword] as const,
+  () => clearPullSelection(),
+)
+
 /* ---------------- 创建 PR ---------------- */
 const createDialog = ref(false)
 const createSubmitting = ref(false)
@@ -394,6 +466,7 @@ const createForm = reactive({
   assignees: '',
   testers: '',
 })
+const createDraft = useFormDraft(() => `${accountId.value || 'guest'}:pr-create:${fullName.value}`, createForm)
 
 async function openCreate() {
   createForm.sourceRepo = fullName.value
@@ -408,6 +481,8 @@ async function openCreate() {
   createForm.testers = ''
   createError.value = ''
   createDialog.value = true
+  createDraft.markClean()
+  if (createDraft.restore()) ui.info(t('common.draftRestored'))
   if (accountId.value) {
     try {
       const branchesRes = await fetchBranches(accountId.value, props.owner, props.repoName, { page: 1, perPage: 100, defaultBranch: props.repoInfo.defaultBranch })
@@ -447,6 +522,7 @@ async function submitCreate() {
     })
     ui.success(t('pr.createSuccess'))
     await logStore.logOperation({ module: 'repo', action: 'pull.create', result: 'success', message: `创建 Pull Request ${fullName.value}#${created.number}：${created.title}`, accountId: accountId.value })
+    createDraft.clear()
     createDialog.value = false
     await invalidateCache(accountId.value, { resource: 'pulls', repoFullName: fullName.value })
     await invalidateCache(accountId.value, { resource: 'repo', repoFullName: fullName.value })
@@ -460,7 +536,14 @@ async function submitCreate() {
 }
 
 /* ---------------- 评论 ---------------- */
-const commentBody = ref('')
+const commentDraftState = reactive({ body: '' })
+const commentBody = computed({
+  get: () => commentDraftState.body,
+  set: (value: string) => {
+    commentDraftState.body = value
+  },
+})
+const commentDraft = useFormDraft(() => `${accountId.value || 'guest'}:pr-comment:${fullName.value}:${detailNumber.value}`, commentDraftState)
 const commentSubmitting = ref(false)
 const commentError = ref('')
 
@@ -477,6 +560,7 @@ async function submitComment() {
     const created = await createPullComment(accountId.value, props.owner, props.repoName, pull.value.number, { body })
     comments.value = [...comments.value, created]
     commentBody.value = ''
+    commentDraft.clear()
     ui.success(t('pr.commentSuccess'))
   } catch (err) {
     const apiError = toGiteeApiError(err)
@@ -1034,6 +1118,14 @@ onMounted(() => {
     <template v-else>
       <div class="gm-card">
         <div class="gm-toolbar">
+          <el-checkbox
+            v-if="canWrite && filteredItems.length"
+            :model-value="allPullsSelected"
+            :indeterminate="somePullsSelected"
+            @change="(value: any) => toggleSelectAllPulls(!!value)"
+          >
+            {{ t('common.selectAll') }}
+          </el-checkbox>
           <el-input v-model="filters.keyword" :placeholder="t('pr.keywordPlaceholder')" clearable style="max-width: 280px; flex: 1; min-width: 180px" />
           <el-select v-model="filters.state" style="width: 130px">
             <el-option :label="t('pr.stateOpen')" value="open" />
@@ -1045,6 +1137,14 @@ onMounted(() => {
           <el-button size="small" :loading="list.refreshing.value" @click="list.refresh()"><el-icon><Refresh /></el-icon><span>{{ t('pr.refresh') }}</span></el-button>
           <FilterToggle :expanded="showFilters" :count="activeFilterCount" @toggle="showFilters = !showFilters" />
           <el-button v-if="canWrite" size="small" type="primary" @click="openCreate"><el-icon><Plus /></el-icon><span>{{ t('pr.create') }}</span></el-button>
+        </div>
+        <div v-if="canWrite && selectedPullNumbers.length" class="gm-alert-banner info gm-mt-8" style="justify-content: space-between" role="status">
+          <span>{{ t('common.selectedCount', { count: selectedPullNumbers.length }) }}</span>
+          <div class="gm-flex-wrap gm-flex" style="gap: 6px">
+            <el-button size="small" type="warning" plain :loading="batchBusy" @click="batchUpdatePullState(true)">{{ t('common.batchClose') }}</el-button>
+            <el-button size="small" type="primary" plain :loading="batchBusy" @click="batchUpdatePullState(false)">{{ t('common.batchReopen') }}</el-button>
+            <el-button size="small" text @click="clearPullSelection">{{ t('common.clearSelection') }}</el-button>
+          </div>
         </div>
         <div v-show="showFilters" class="gm-filters" style="margin-top: 12px">
           <div class="gm-filter-item"><label>{{ t('pr.filterAuthor') }}</label><el-input v-model="filters.author" :placeholder="t('pr.filterAuthor')" clearable /></div>
@@ -1074,6 +1174,14 @@ onMounted(() => {
         </template>
         <div class="gm-list">
           <div v-for="item in filteredItems" :key="item.id" class="gm-list-row clickable" role="button" tabindex="0" @click="openPull(item.number)" @keydown.enter="openPull(item.number)">
+            <el-checkbox
+              v-if="canWrite"
+              :model-value="selectedPullNumbers.includes(item.number)"
+              style="margin-top: 2px"
+              :aria-label="item.title"
+              @click.stop
+              @change="(value: any) => toggleSelectPull(item.number, !!value)"
+            />
             <div class="gm-grow" style="min-width: 0">
               <div class="gm-flex-wrap gm-flex" style="gap: 6px">
                 <span class="gm-chip" :class="prStateTag(item.state)">{{ prStateLabel(item.state) }}</span>

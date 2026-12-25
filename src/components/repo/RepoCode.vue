@@ -1050,7 +1050,7 @@ onBeforeUnmount(clearFileResources)
                 </span>
               </div>
               <div v-if="mdViewMode === 'preview' && isMarkdownFile" class="gm-md-preview">
-                <MarkdownView :source="fileText" :base-url="markdownBaseUrl" :empty-text="t('common.noData')" />
+                <MarkdownView :source="fileText" :base-url="markdownBaseUrl" :empty-text="t('common.noData')" outline :outline-title="t('common.outline')" />
               </div>
               <HtmlPreview v-else-if="mdViewMode === 'preview' && isHtmlFile" :source="fileText" :base-url="markdownBaseUrl" :dir-path="currentDirPath" :resolve-asset="resolveHtmlAsset" :filename="currentEntry.name" />
               <CodeView v-else :code="fileText" :filename="currentEntry.name" :initial-lines="600" />
@@ -1246,7 +1246,7 @@ onBeforeUnmount(clearFileResources)
         </template>
         <template v-else-if="inlinePreviewKind === 'markdown' && mdViewMode === 'preview'">
           <div class="gm-md-preview gm-inline-fs-md">
-            <MarkdownView :source="fileText" :base-url="markdownBaseUrl" :empty-text="t('common.noData')" />
+            <MarkdownView :source="fileText" :base-url="markdownBaseUrl" :empty-text="t('common.noData')" outline :outline-title="t('common.outline')" />
           </div>
         </template>
         <CodeView v-else :code="fileText" :filename="currentEntry.name" :initial-lines="600" />

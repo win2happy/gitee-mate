@@ -5,6 +5,7 @@ import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
 import { escapeHtml } from '@/shared/format'
 import { openExternalUrl } from '@/platform/files'
+import { extractMarkdownHeadings } from '@/shared/markdownOutline'
 
 const props = withDefaults(
   defineProps<{
@@ -12,8 +13,11 @@ const props = withDefaults(
     /** 用于解析相对图片/链接地址，例如 https://gitee.com/owner/repo/raw/main/ */
     baseUrl?: string
     emptyText?: string
+    /** 是否显示标题大纲（长文档预览） */
+    outline?: boolean
+    outlineTitle?: string
   }>(),
-  { source: '', baseUrl: '', emptyText: '' },
+  { source: '', baseUrl: '', emptyText: '', outline: false, outlineTitle: '目录' },
 )
 
 const md = new MarkdownIt({
@@ -33,6 +37,13 @@ const md = new MarkdownIt({
 })
 
 const container = ref<HTMLElement | null>(null)
+const headings = computed(() => (props.outline ? extractMarkdownHeadings(props.source ?? '') : []))
+const showOutline = computed(() => props.outline && headings.value.length >= 2)
+
+function focusHeading(index: number) {
+  const target = container.value?.querySelector<HTMLElement>(`[data-md-heading="${index}"]`)
+  target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 
 const rendered = computed(() => {
   const source = (props.source || '').replace(/\r\n/g, '\n')
@@ -54,6 +65,9 @@ function isAbsoluteUrl(value: string): boolean {
 function decorate() {
   const root = container.value
   if (!root) return
+  root.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((heading, index) => {
+    heading.setAttribute('data-md-heading', String(index))
+  })
   let base: URL | null = null
   try {
     base = props.baseUrl ? new URL(props.baseUrl) : null
@@ -118,6 +132,86 @@ function onClick(event: MouseEvent) {
 </script>
 
 <template>
-  <div v-if="rendered" ref="container" class="markdown-body" @click="onClick" v-html="rendered" />
+  <div v-if="rendered" class="gm-md-shell" :class="{ 'has-outline': showOutline }">
+    <nav v-if="showOutline" class="gm-md-outline" aria-label="Markdown outline">
+      <div class="gm-md-outline-title">{{ outlineTitle }}</div>
+      <button
+        v-for="(heading, index) in headings"
+        :key="`${index}-${heading.text}`"
+        type="button"
+        class="gm-md-outline-item"
+        :style="{ paddingLeft: `${Math.max(0, heading.level - 1) * 10 + 8}px` }"
+        :title="heading.text"
+        @click="focusHeading(index)"
+      >
+        {{ heading.text }}
+      </button>
+    </nav>
+    <div ref="container" class="markdown-body gm-md-content" @click="onClick" v-html="rendered" />
+  </div>
   <div v-else class="gm-muted gm-small">{{ emptyText }}</div>
 </template>
+
+<style scoped>
+.gm-md-shell {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  min-width: 0;
+}
+.gm-md-shell.has-outline .gm-md-content {
+  flex: 1;
+  min-width: 0;
+}
+.gm-md-outline {
+  width: 180px;
+  flex: none;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 8px 6px;
+  border: 1px solid var(--gm-border);
+  border-radius: var(--gm-radius-sm);
+  background: var(--gm-surface-2);
+  position: sticky;
+  top: 0;
+}
+.gm-md-outline-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--gm-text-tertiary);
+  padding: 0 8px 6px;
+}
+.gm-md-outline-item {
+  display: block;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--gm-text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gm-md-outline-item:hover {
+  background: var(--gm-primary-soft);
+  color: var(--gm-primary);
+}
+.gm-md-content :deep([data-md-heading]) {
+  scroll-margin-top: 16px;
+}
+@media (max-width: 640px) {
+  .gm-md-shell {
+    flex-direction: column;
+  }
+  .gm-md-outline {
+    width: 100%;
+    max-height: 140px;
+    position: static;
+  }
+}
+</style>

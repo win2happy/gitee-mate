@@ -17,6 +17,7 @@ import { useDownloadStore } from '@/stores/download'
 import { useUiStore } from '@/stores/ui'
 import { useLogStore } from '@/stores/log'
 import { usePagedList } from '@/composables/usePagedList'
+import { useFormDraft } from '@/composables/useFormDraft'
 import { openExternalUrl } from '@/platform/files'
 import MarkdownView from '@/components/common/MarkdownView.vue'
 import StateBlock from '@/components/common/StateBlock.vue'
@@ -189,6 +190,7 @@ const form = reactive({
   prerelease: false,
   targetCommitish: '',
 })
+const releaseDraft = useFormDraft(() => `${accountId.value || 'guest'}:release:${fullName.value}:${formMode.value}${formMode.value === 'edit' && editTargetId.value !== null ? `:${editTargetId.value}` : ''}`, form)
 
 async function loadTags() {
   if (!accountId.value) return
@@ -210,6 +212,8 @@ function openCreate() {
   form.targetCommitish = props.repoInfo.defaultBranch || 'master'
   formError.value = ''
   formDialog.value = true
+  releaseDraft.markClean()
+  if (releaseDraft.restore()) ui.info(t('common.draftRestored'))
   void loadTags()
 }
 
@@ -223,6 +227,8 @@ function openEdit(release: Release) {
   form.targetCommitish = release.targetCommitish || props.repoInfo.defaultBranch || 'master'
   formError.value = ''
   formDialog.value = true
+  releaseDraft.markClean()
+  if (releaseDraft.restore()) ui.info(t('common.draftRestored'))
 }
 
 async function submitForm() {
@@ -262,6 +268,7 @@ async function submitForm() {
       ui.success(t('release.updateSuccess'))
       await logStore.logOperation({ module: 'repo', action: 'release.update', result: 'success', message: `更新 Release ${fullName.value}@${form.tagName.trim()}`, accountId: accountId.value })
     }
+    releaseDraft.clear()
     formDialog.value = false
     await invalidateCache(accountId.value, { resource: 'releases', repoFullName: fullName.value })
     await invalidateCache(accountId.value, { resource: 'release', repoFullName: fullName.value })

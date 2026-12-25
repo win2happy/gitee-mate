@@ -532,7 +532,7 @@ onMounted(async () => {
               <span><el-icon><Document /></el-icon> {{ t('repo.readme') }}</span>
             </div>
             <div v-if="readmeLoading" class="gm-small gm-muted">{{ t('common.loading') }}</div>
-            <MarkdownView v-else-if="readme" :source="readme" :base-url="`https://gitee.com/${repo.fullName}/raw/${repo.defaultBranch}/`" :empty-text="t('repo.noReadme')" />
+            <MarkdownView v-else-if="readme" :source="readme" :base-url="`https://gitee.com/${repo.fullName}/raw/${repo.defaultBranch}/`" :empty-text="t('repo.noReadme')" outline :outline-title="t('common.outline')" />
             <div v-else class="gm-small gm-muted">{{ t('repo.noReadme') }}</div>
           </div>
 

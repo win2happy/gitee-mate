@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, toRefs, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Refresh, Search, Plus } from '@element-plus/icons-vue'
@@ -11,6 +11,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useLibraryStore } from '@/stores/library'
 import { useUiStore } from '@/stores/ui'
 import { usePagedList } from '@/composables/usePagedList'
+import { usePersistentState } from '@/composables/usePersistentState'
 import { invalidateCache } from '@/storage/cache'
 import RepoCard from '@/components/repo/RepoCard.vue'
 import CreateRepoDialog from '@/components/repo/CreateRepoDialog.vue'
@@ -24,19 +25,37 @@ const settingsStore = useSettingsStore()
 const library = useLibraryStore()
 const ui = useUiStore()
 
-const keywordInput = ref('')
-const keyword = ref('')
-const visibility = ref<'all' | 'public' | 'private'>('all')
-const affiliation = ref('')
-const org = ref('')
-const sort = ref<RepoSortField>('updated')
-const direction = ref<SortDirection>('desc')
-const forkFilter = ref<'all' | 'fork' | 'source'>('all')
-const archivedFilter = ref<'all' | 'archived' | 'active'>('all')
-const languageFilter = ref('')
-const updatedWithin = ref<'any' | '1' | '7' | '30'>('any')
-const favoritesOnly = ref(false)
-const favoriteGroup = ref('__all__')
+const defaultRepoFilters = () => ({
+  keyword: '',
+  visibility: 'all' as 'all' | 'public' | 'private',
+  affiliation: '',
+  org: '',
+  sort: (accountStore.currentAccount?.defaultRepoSort || 'updated') as RepoSortField,
+  direction: 'desc' as SortDirection,
+  forkFilter: 'all' as 'all' | 'fork' | 'source',
+  archivedFilter: 'all' as 'all' | 'archived' | 'active',
+  languageFilter: '',
+  updatedWithin: 'any' as 'any' | '1' | '7' | '30',
+  favoritesOnly: false,
+  favoriteGroup: '__all__',
+})
+const repoFilters = reactive(defaultRepoFilters())
+usePersistentState(() => `${accountStore.currentAccountId || 'guest'}:repo-filters`, repoFilters, defaultRepoFilters)
+const {
+  keyword,
+  visibility,
+  affiliation,
+  org,
+  sort,
+  direction,
+  forkFilter,
+  archivedFilter,
+  languageFilter,
+  updatedWithin,
+  favoritesOnly,
+  favoriteGroup,
+} = toRefs(repoFilters)
+const keywordInput = ref(keyword.value)
 const showFilters = ref(false)
 const createOpen = ref(false)
 interface OrgOption {
@@ -226,7 +245,12 @@ function openRepo(repo: Repo) {
 }
 
 async function onRepoCreated(repo: Repo) {
-  if (accountStore.currentAccountId) await invalidateCache(accountStore.currentAccountId, { resource: 'repos' })
+  if (accountStore.currentAccountId) {
+    await Promise.all([
+      invalidateCache(accountStore.currentAccountId, { resource: 'repos' }),
+      invalidateCache(accountStore.currentAccountId, { resource: 'repo-count' }),
+    ])
+  }
   ui.success(t('repo.createSuccess'))
   openRepo(repo)
 }
@@ -240,19 +264,20 @@ async function refresh() {
 }
 
 function resetFilters() {
+  const defaults = defaultRepoFilters()
   keywordInput.value = ''
-  keyword.value = ''
-  visibility.value = 'all'
-  affiliation.value = ''
-  org.value = ''
-  sort.value = 'updated'
-  direction.value = 'desc'
-  forkFilter.value = 'all'
-  archivedFilter.value = 'all'
-  languageFilter.value = ''
-  updatedWithin.value = 'any'
-  favoritesOnly.value = false
-  favoriteGroup.value = '__all__'
+  keyword.value = defaults.keyword
+  visibility.value = defaults.visibility
+  affiliation.value = defaults.affiliation
+  org.value = defaults.org
+  sort.value = defaults.sort
+  direction.value = defaults.direction
+  forkFilter.value = defaults.forkFilter
+  archivedFilter.value = defaults.archivedFilter
+  languageFilter.value = defaults.languageFilter
+  updatedWithin.value = defaults.updatedWithin
+  favoritesOnly.value = defaults.favoritesOnly
+  favoriteGroup.value = defaults.favoriteGroup
 }
 
 let keywordTimer: ReturnType<typeof setTimeout> | undefined
@@ -262,14 +287,14 @@ watch(keywordInput, (value) => {
     keyword.value = value
   }, 300)
 })
+watch(keyword, (value) => {
+  if (keywordInput.value !== value) keywordInput.value = value
+})
 
 watch(
   () => accountStore.currentAccountId,
   (id, old) => {
     if (id === old) return
-    const defaultSort = accountStore.currentAccount?.defaultRepoSort
-    if (defaultSort) sort.value = defaultSort
-    org.value = ''
     void loadOrgs()
   },
 )

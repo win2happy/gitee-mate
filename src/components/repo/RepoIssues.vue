@@ -32,6 +32,8 @@ import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
 import { useLogStore } from '@/stores/log'
 import { usePagedList } from '@/composables/usePagedList'
+import { useFormDraft } from '@/composables/useFormDraft'
+import { usePersistentState } from '@/composables/usePersistentState'
 import { openExternalUrl } from '@/platform/files'
 import MarkdownView from '@/components/common/MarkdownView.vue'
 import StateBlock from '@/components/common/StateBlock.vue'
@@ -62,7 +64,7 @@ const detailNumber = computed(() => String(route.query.number ?? ''))
 
 /** 高级筛选默认收起，只保留一行搜索、状态切换与筛选按钮 */
 const showFilters = ref(false)
-const filters = reactive({
+const defaultIssueFilters = () => ({
   state: 'open',
   labels: [] as string[],
   assignee: '',
@@ -73,6 +75,8 @@ const filters = reactive({
   sort: 'created',
   direction: 'desc' as 'asc' | 'desc',
 })
+const filters = reactive(defaultIssueFilters())
+usePersistentState(() => `${accountId.value || 'guest'}:issues:${fullName.value}`, filters, defaultIssueFilters)
 
 const activeFilterCount = computed(() => {
   let n = 0
@@ -193,6 +197,9 @@ async function loadDetail(force = false) {
       fetcher: () => fetchIssue(accountId.value, props.owner, props.repoName, detailNumber.value),
     })
     issue.value = result.data
+    commentBody.value = ''
+    commentDraft.markClean()
+    if (commentDraft.restore()) ui.info(t('common.draftRestored'))
     await loadComments(true)
   } catch (err) {
     const apiError = toGiteeApiError(err)
@@ -261,6 +268,10 @@ const issueForm = reactive({
   milestone: '' as string | number,
   labels: [] as string[],
 })
+const issueDraft = useFormDraft(
+  () => `${accountId.value || 'guest'}:issue:${fullName.value}:${editMode.value}${editMode.value === 'edit' && issue.value ? `:${issue.value.number}` : ''}`,
+  issueForm,
+)
 
 function openCreate() {
   editMode.value = 'create'
@@ -272,6 +283,8 @@ function openCreate() {
   issueForm.labels = []
   editError.value = ''
   editDialog.value = true
+  issueDraft.markClean()
+  if (issueDraft.restore()) ui.info(t('common.draftRestored'))
   void loadMeta()
 }
 
@@ -286,6 +299,8 @@ function openEdit() {
   issueForm.labels = issue.value.labels.map((l) => l.name)
   editError.value = ''
   editDialog.value = true
+  issueDraft.markClean()
+  if (issueDraft.restore()) ui.info(t('common.draftRestored'))
   void loadMeta()
 }
 
@@ -310,6 +325,7 @@ async function submitIssue() {
       const created = await createIssue(accountId.value, props.owner, props.repoName, payload)
       ui.success(t('issue.createSuccess'))
       await logStore.logOperation({ module: 'repo', action: 'issue.create', result: 'success', message: `创建 Issue ${fullName.value}#${created.number}：${created.title}`, accountId: accountId.value })
+      issueDraft.clear()
       editDialog.value = false
       await invalidateCache(accountId.value, { resource: 'issues', repoFullName: fullName.value })
       await invalidateCache(accountId.value, { resource: 'repo', repoFullName: fullName.value })
@@ -319,6 +335,7 @@ async function submitIssue() {
       await updateIssue(accountId.value, props.owner, props.repoName, issue.value.number, payload)
       ui.success(t('issue.updateSuccess'))
       await logStore.logOperation({ module: 'repo', action: 'issue.update', result: 'success', message: `更新 Issue ${fullName.value}#${issue.value.number}`, accountId: accountId.value })
+      issueDraft.clear()
       editDialog.value = false
       await refreshAll(true)
     }
@@ -360,7 +377,14 @@ async function toggleState(close: boolean) {
 }
 
 /* ---------------- 评论 ---------------- */
-const commentBody = ref('')
+const commentDraftState = reactive({ body: '' })
+const commentBody = computed({
+  get: () => commentDraftState.body,
+  set: (value: string) => {
+    commentDraftState.body = value
+  },
+})
+const commentDraft = useFormDraft(() => `${accountId.value || 'guest'}:issue-comment:${fullName.value}:${detailNumber.value}`, commentDraftState)
 const commentSubmitting = ref(false)
 const commentError = ref('')
 const imageLink = ref('')
@@ -382,6 +406,7 @@ async function submitComment() {
     const created = await createIssueComment(accountId.value, props.owner, props.repoName, issue.value.number, body)
     comments.value = [...comments.value, created]
     commentBody.value = ''
+    commentDraft.clear()
     issue.value = { ...issue.value, commentCount: (issue.value.commentCount || 0) + 1 }
     ui.success(t('issue.commentSuccess'))
     await logStore.logOperation({ module: 'repo', action: 'issue.comment.create', result: 'success', message: `评论 Issue ${fullName.value}#${issue.value.number}`, accountId: accountId.value })
@@ -663,6 +688,70 @@ function resetFilters() {
   filters.sort = 'created'
   filters.direction = 'desc'
 }
+
+/* ---------------- 批量操作 ---------------- */
+const selectedIssueNumbers = ref<string[]>([])
+const batchBusy = ref(false)
+const allIssuesSelected = computed(() => list.items.value.length > 0 && list.items.value.every((item) => selectedIssueNumbers.value.includes(item.number)))
+const someIssuesSelected = computed(() => selectedIssueNumbers.value.length > 0 && !allIssuesSelected.value)
+
+function toggleSelectIssue(number: string, checked: boolean) {
+  if (checked) {
+    if (!selectedIssueNumbers.value.includes(number)) selectedIssueNumbers.value = [...selectedIssueNumbers.value, number]
+  } else {
+    selectedIssueNumbers.value = selectedIssueNumbers.value.filter((n) => n !== number)
+  }
+}
+
+function toggleSelectAllIssues(checked: boolean) {
+  selectedIssueNumbers.value = checked ? list.items.value.map((item) => item.number) : []
+}
+
+function clearIssueSelection() {
+  selectedIssueNumbers.value = []
+}
+
+async function batchUpdateIssueState(close: boolean) {
+  if (!accountId.value || !selectedIssueNumbers.value.length || batchBusy.value) return
+  const count = selectedIssueNumbers.value.length
+  try {
+    await ElMessageBox.confirm(
+      t(close ? 'common.batchCloseConfirm' : 'common.batchReopenConfirm', { count }),
+      t('common.batchConfirmTitle'),
+      { type: 'warning', confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel') },
+    )
+  } catch {
+    return
+  }
+  batchBusy.value = true
+  let success = 0
+  let failed = 0
+  for (const number of [...selectedIssueNumbers.value]) {
+    try {
+      await updateIssue(accountId.value, props.owner, props.repoName, number, { state: close ? 'closed' : 'open' })
+      success++
+    } catch {
+      failed++
+    }
+  }
+  if (failed) ui.warn(t('common.batchSuccess', { success, failed }))
+  else ui.success(t('common.batchSuccess', { success, failed }))
+  await logStore.logOperation({
+    module: 'repo',
+    action: close ? 'issue.batch.close' : 'issue.batch.reopen',
+    result: failed ? 'failed' : 'success',
+    message: `${close ? '批量关闭' : '批量重新打开'} Issue ${success} 项，失败 ${failed} 项（${fullName.value}）`,
+    accountId: accountId.value,
+  })
+  clearIssueSelection()
+  batchBusy.value = false
+  await refreshAll(true)
+}
+
+watch(
+  () => [accountStore.currentAccountId, props.owner, props.repoName, filters.state] as const,
+  () => clearIssueSelection(),
+)
 function openLinkedPr() {
   const pr = issue.value?.pullRequest
   if (!pr) return
@@ -827,6 +916,14 @@ onMounted(() => {
     <template v-else>
       <div class="gm-card">
         <div class="gm-toolbar">
+          <el-checkbox
+            v-if="canWrite && list.items.value.length"
+            :model-value="allIssuesSelected"
+            :indeterminate="someIssuesSelected"
+            @change="(value: any) => toggleSelectAllIssues(!!value)"
+          >
+            {{ t('common.selectAll') }}
+          </el-checkbox>
           <el-input v-model="filters.keyword" :placeholder="t('issue.qPlaceholder')" clearable style="max-width: 280px; flex: 1; min-width: 180px">
             <template #prefix><el-icon><Document /></el-icon></template>
           </el-input>
@@ -841,6 +938,14 @@ onMounted(() => {
           <el-button size="small" :loading="list.refreshing.value" @click="list.refresh()"><el-icon><Refresh /></el-icon><span>{{ t('issue.refresh') }}</span></el-button>
           <FilterToggle :expanded="showFilters" :count="activeFilterCount" @toggle="showFilters = !showFilters" />
           <el-button v-if="canWrite" size="small" type="primary" @click="openCreate"><el-icon><Plus /></el-icon><span>{{ t('issue.create') }}</span></el-button>
+        </div>
+        <div v-if="canWrite && selectedIssueNumbers.length" class="gm-alert-banner info gm-mt-8" style="justify-content: space-between" role="status">
+          <span>{{ t('common.selectedCount', { count: selectedIssueNumbers.length }) }}</span>
+          <div class="gm-flex-wrap gm-flex" style="gap: 6px">
+            <el-button size="small" type="warning" plain :loading="batchBusy" @click="batchUpdateIssueState(true)">{{ t('common.batchClose') }}</el-button>
+            <el-button size="small" type="primary" plain :loading="batchBusy" @click="batchUpdateIssueState(false)">{{ t('common.batchReopen') }}</el-button>
+            <el-button size="small" text @click="clearIssueSelection">{{ t('common.clearSelection') }}</el-button>
+          </div>
         </div>
         <div v-show="showFilters" class="gm-filters" style="margin-top: 12px">
           <div class="gm-filter-item">
@@ -909,6 +1014,14 @@ onMounted(() => {
         </template>
         <div class="gm-list">
           <div v-for="item in list.items.value" :key="item.id" class="gm-list-row clickable" role="button" tabindex="0" @click="openIssue(item.number)" @keydown.enter="openIssue(item.number)">
+            <el-checkbox
+              v-if="canWrite"
+              :model-value="selectedIssueNumbers.includes(item.number)"
+              style="margin-top: 2px"
+              :aria-label="item.title"
+              @click.stop
+              @change="(value: any) => toggleSelectIssue(item.number, !!value)"
+            />
             <div class="gm-grow" style="min-width: 0">
               <div class="gm-flex-wrap gm-flex" style="gap: 6px">
                 <span class="gm-chip" :class="stateTag(item.state)">{{ item.stateTitle || stateLabel(item.state) }}</span>

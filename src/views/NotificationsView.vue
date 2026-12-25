@@ -12,6 +12,7 @@ import { useNotificationStore } from '@/stores/notification'
 import { useUiStore } from '@/stores/ui'
 import { useLogStore } from '@/stores/log'
 import { notificationPermission } from '@/platform/notify'
+import { usePersistentState } from '@/composables/usePersistentState'
 import StateBlock from '@/components/common/StateBlock.vue'
 import LoadMore from '@/components/common/LoadMore.vue'
 
@@ -25,6 +26,19 @@ const logStore = useLogStore()
 
 const items = computed(() => notifications.filteredItems)
 const pollSeconds = computed(() => notifications.getPollSeconds())
+const rateLimitRemaining = computed(() => accountStore.currentAccount?.rateLimitRemaining)
+const pollingState = computed(() => {
+  if (notifications.pollingPausedUntil > Date.now()) {
+    return { label: t('notify.pollingPausedLabel'), cls: 'warning' }
+  }
+  if (pollSeconds.value <= 0) return { label: t('notify.pollingOff'), cls: 'info' }
+  return { label: t('notify.pollingStatus', { seconds: pollSeconds.value }), cls: 'success' }
+})
+usePersistentState(
+  () => `${accountStore.currentAccountId || 'guest'}:notify-filter`,
+  notifications.filter,
+  () => ({ status: 'all' as const, type: 'all' as const }),
+)
 
 const typeOptions: Array<{ value: 'all' | NotificationItem['type']; labelKey: string }> = [
   { value: 'all', labelKey: 'notify.typeAll' },
@@ -179,6 +193,18 @@ onMounted(() => {
     </div>
 
     <template v-else>
+      <div class="gm-card">
+        <div class="gm-card-title" style="margin-bottom: 6px">
+          <span>{{ t('notify.centerTitle') }}</span>
+          <span class="gm-chip" :class="pollingState.cls">{{ pollingState.label }}</span>
+        </div>
+        <div class="gm-flex-wrap gm-flex gm-small gm-muted" style="gap: 4px 14px">
+          <span>{{ rateLimitRemaining !== undefined ? t('notify.rateLimitRemaining', { remaining: rateLimitRemaining }) : t('notify.rateLimitUnknown') }}</span>
+          <span v-if="notifications.loadedAt">{{ t('notify.lastRefresh', { time: formatDateTime(notifications.loadedAt, settingsStore.locale) }) }}</span>
+          <span v-if="notifications.pollingPausedUntil > Date.now()">{{ t('notify.rateLimited') }}</span>
+        </div>
+      </div>
+
       <div class="gm-card">
         <div class="gm-toolbar">
           <div class="gm-segmented" role="group" :aria-label="t('notify.title')">

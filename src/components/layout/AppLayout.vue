@@ -35,6 +35,7 @@ import { useNotificationStore } from '@/stores/notification'
 import { useDownloadStore } from '@/stores/download'
 import { openExternalUrl } from '@/platform/files'
 import DownloadPanel from '@/components/download/DownloadPanel.vue'
+import CommandPalette from '@/components/common/CommandPalette.vue'
 
 interface NavItem {
   route: string
@@ -152,7 +153,7 @@ function toggleDownloadPanel() {
 function handleShortcut(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault()
-    router.push('/search')
+    ui.openCommandPalette(true)
   } else if (event.key === 'Escape') {
     ui.closeMobileNav()
   }
@@ -195,6 +196,7 @@ watch(
   () => route.fullPath,
   () => {
     ui.closeMobileNav()
+    ui.openCommandPalette(false)
   },
 )
 
@@ -294,8 +296,8 @@ onBeforeUnmount(() => {
           </el-dropdown>
           <el-button v-else size="small" type="primary" @click="router.push({ path: '/accounts', query: { add: '1' } })">{{ t('account.addAccount') }}</el-button>
 
-          <el-tooltip :content="t('nav.search')" placement="bottom">
-            <button class="gm-icon-btn gm-desktop-only" :aria-label="t('nav.search')" @click="router.push('/search')">
+          <el-tooltip :content="t('common.commandPalette')" placement="bottom">
+            <button class="gm-icon-btn" :aria-label="t('common.commandPalette')" :title="t('common.commandPalette')" @click="ui.openCommandPalette(true)">
               <el-icon><Search /></el-icon>
             </button>
           </el-tooltip>
@@ -359,6 +361,7 @@ onBeforeUnmount(() => {
   <el-drawer v-model="ui.downloadPanelOpen" direction="rtl" size="min(480px, 100vw)" class="gm-drawer" :with-header="false">
     <DownloadPanel @close="ui.toggleDownloadPanel(false)" />
   </el-drawer>
+  <CommandPalette v-model="ui.commandPaletteOpen" />
 </template>
 
 <style scoped>
