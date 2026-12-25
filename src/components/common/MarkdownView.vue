@@ -157,11 +157,20 @@ function onClick(event: MouseEvent) {
   display: flex;
   gap: 14px;
   align-items: flex-start;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
 }
 .gm-md-shell.has-outline .gm-md-content {
   flex: 1;
   min-width: 0;
+}
+.gm-md-content {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .gm-md-outline {
   width: 180px;
@@ -207,6 +216,10 @@ function onClick(event: MouseEvent) {
 @media (max-width: 640px) {
   .gm-md-shell {
     flex-direction: column;
+    align-items: stretch;
+  }
+  .gm-md-shell.has-outline .gm-md-content {
+    flex: none;
   }
   .gm-md-outline {
     width: 100%;

@@ -942,11 +942,16 @@ samp {
   padding: 16px 18px;
   max-height: 72vh;
   overflow: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 .markdown-body {
   font-size: 14px;
   line-height: 1.7;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
 }
 .markdown-body > :first-child {
   margin-top: 0;
@@ -997,6 +1002,8 @@ samp {
   border-radius: 4px;
   padding: 1px 5px;
   font-size: 0.9em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .markdown-body pre {
   background: var(--gm-code-bg);
@@ -1004,6 +1011,7 @@ samp {
   border-radius: 6px;
   padding: 10px 12px;
   overflow: auto;
+  max-width: 100%;
   font-size: 12.5px;
   line-height: 1.55;
 }
@@ -1011,6 +1019,8 @@ samp {
   background: transparent;
   border: none;
   padding: 0;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 .markdown-body table {
   border-collapse: collapse;
@@ -1019,6 +1029,7 @@ samp {
   max-width: 100%;
   margin: 10px 0;
   font-size: 13px;
+  -webkit-overflow-scrolling: touch;
 }
 .markdown-body th,
 .markdown-body td {
@@ -1028,7 +1039,8 @@ samp {
 .markdown-body th {
   background: var(--gm-surface-2);
 }
-.markdown-body img {
+.markdown-body img,
+.markdown-body video {
   max-width: 100%;
   height: auto;
   border-radius: 4px;
@@ -1043,6 +1055,11 @@ samp {
 }
 .markdown-body input[type='checkbox'] {
   margin-right: 4px;
+}
+@media (max-width: 640px) {
+  .gm-md-preview {
+    padding: 12px;
+  }
 }
 
 /* ---------------- 详情头部 ---------------- */
