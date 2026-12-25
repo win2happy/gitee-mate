@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Star, StarFilled, Bell, BellFilled, Refresh, Box, FolderOpened, Link, Document, Share, Tickets, Setting, Connection, ArrowLeft, ArrowRight, CopyDocument, Warning } from '@element-plus/icons-vue'
-import type { Commit, Repo } from '@/shared/types'
+import type { Commit, Repo, RepoContent } from '@/shared/types'
 import { decodeBase64Utf8, formatDateTime, formatNumber, formatRelative, shortSha } from '@/shared/format'
 import { cachedFetch } from '@/storage/cache'
 import { toGiteeApiError } from '@/shared/errors'
@@ -247,7 +247,7 @@ async function loadRepo(force = false) {
     }
     if (result.data) {
       void library.recordVisit(result.data, accountId)
-      void loadSupplementary()
+      void loadSupplementary(force)
       void loadSubscription()
     }
   } catch (err) {
@@ -274,13 +274,23 @@ async function loadSubscription() {
   }
 }
 
-async function loadSupplementary() {
+async function loadSupplementary(force = false) {
   const accountId = accountStore.currentAccountId
   if (!accountId || !repo.value) return
   readmeLoading.value = true
   const ref = repo.value.defaultBranch || 'master'
   const [readmeRes, langRes, commitRes] = await Promise.allSettled([
-    fetchRepoReadme(accountId, owner.value, repoName.value, ref),
+    // README 缺失时接口返回 404，缓存结果（含 null）避免反复请求刷出控制台 404
+    cachedFetch<RepoContent | null>({
+      accountId,
+      resource: 'readme',
+      repoFullName: fullName.value,
+      query: { ref },
+      ttlMs: ttlMs(),
+      force,
+      allowStale: true,
+      fetcher: () => fetchRepoReadme(accountId, owner.value, repoName.value, ref),
+    }).then((result) => result.data),
     fetchRepoLanguages(accountId, owner.value, repoName.value),
     fetchCommits(accountId, owner.value, repoName.value, { sha: ref, page: 1, perPage: 5 }),
   ])

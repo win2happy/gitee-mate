@@ -1,4 +1,5 @@
 import { apiRequest, apiRequestWithMeta } from './client'
+import { normalizeGiteeAssetUrl } from '@/shared/url'
 import type { AuthContext } from './client'
 import {
   mapBranch,
@@ -130,7 +131,7 @@ export async function validateToken(token: string, signal?: AbortSignal): Promis
   return {
     login: String(raw.login ?? ''),
     name: raw.name ? String(raw.name) : undefined,
-    avatarUrl: raw.avatar_url ? String(raw.avatar_url) : undefined,
+    avatarUrl: normalizeGiteeAssetUrl(raw.avatar_url),
     email: raw.email ? String(raw.email) : undefined,
     htmlUrl: raw.html_url ? String(raw.html_url) : `https://gitee.com/${raw.login ?? ''}`,
     scopes,
@@ -222,7 +223,7 @@ export async function fetchUserOrgs(accountId: string): Promise<Array<{ login: s
   const data = await apiRequest<unknown>(accountId, { path: '/user/orgs', query: { per_page: 100 }, logAction: 'org.list' })
   return toList(data).items.map((o) => {
     const r = asRecord(o)
-    return { login: String(r.login ?? r.path ?? r.name ?? ''), name: r.name ? String(r.name) : undefined, avatarUrl: r.avatar_url ? String(r.avatar_url) : undefined }
+    return { login: String(r.login ?? r.path ?? r.name ?? ''), name: r.name ? String(r.name) : undefined, avatarUrl: normalizeGiteeAssetUrl(r.avatar_url) }
   }).filter((o) => o.login)
 }
 

@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { normalizeGiteeAssetUrl } from '@/shared/url'
 import type { Account, AccountStatus, RateLimitInfo, RepoSortField } from '@/shared/types'
 import { db, ensureDbReady } from '@/storage/db'
 import { getSecureStore, tokenKey } from '@/storage/secureStore'
@@ -134,7 +135,7 @@ export const useAccountStore = defineStore('account', {
       this.registerApiHooks()
       const rows = await db.accounts.toArray()
       rows.sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))
-      this.accounts = rows
+      this.accounts = rows.map((account) => ({ ...account, avatarUrl: normalizeGiteeAssetUrl(account.avatarUrl) }))
       let stored = ''
       try {
         stored = localStorage.getItem(CURRENT_ACCOUNT_KEY) ?? ''

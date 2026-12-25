@@ -1,4 +1,5 @@
 import { db, ensureDbReady } from '@/storage/db'
+import { normalizeGiteeAssetUrl } from '@/shared/url'
 import { decryptText, encryptText } from '@/storage/crypto'
 import { getSecureStore, tokenKey } from '@/storage/secureStore'
 import { registerSecret } from '@/shared/redact'
@@ -206,7 +207,7 @@ export async function importBackup(
       id: existing?.id ?? raw.id,
       login: raw.login,
       name: raw.name,
-      avatarUrl: raw.avatarUrl,
+      avatarUrl: normalizeGiteeAssetUrl(raw.avatarUrl),
       email: raw.email,
       htmlUrl: raw.htmlUrl,
       scopes: Array.isArray(raw.scopes) ? raw.scopes : [],
