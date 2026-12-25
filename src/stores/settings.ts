@@ -43,6 +43,7 @@ export function defaultSettings(): Settings {
     density: 'comfortable',
     fontSize: 'medium',
     sidebarCollapsed: false,
+    multiTab: false,
     cacheTtlMinutes: 5,
     notificationPrefs: defaultNotificationPrefs(),
     downloadDir: '',
