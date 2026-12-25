@@ -13,6 +13,7 @@ describe('桌面端主题同步', () => {
   afterEach(() => {
     delete (window as unknown as { giteeMateDesktop?: unknown }).giteeMateDesktop
     document.documentElement.className = ''
+    document.documentElement.removeAttribute('lang')
   })
 
   it('应用外观时把当前主题模式同步给桌面桥，并切换文档主题', () => {
@@ -39,5 +40,21 @@ describe('桌面端主题同步', () => {
     expect(() => store.init()).not.toThrow()
     expect(() => store.setTheme('dark')).not.toThrow()
     expect(store.effectiveTheme).toBe('dark')
+  })
+
+  it('切换到英文时同步桌面原生菜单语言', () => {
+    const setLocale = vi.fn()
+    ;(window as unknown as { giteeMateDesktop?: unknown }).giteeMateDesktop = { isDesktop: true, setLocale }
+    const store = useSettingsStore()
+    store.init()
+    expect(setLocale).toHaveBeenCalledWith('zh-CN')
+
+    store.setLocale('en-US')
+    expect(setLocale).toHaveBeenLastCalledWith('en-US')
+    expect(document.documentElement.lang).toBe('en-US')
+
+    store.setLocale('zh-CN')
+    expect(setLocale).toHaveBeenLastCalledWith('zh-CN')
+    expect(document.documentElement.lang).toBe('zh-CN')
   })
 })

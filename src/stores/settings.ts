@@ -181,6 +181,12 @@ export const useSettingsStore = defineStore('settings', {
     applyLocale() {
       ;(i18n.global.locale as unknown as { value: string }).value = this.settings.locale
       if (typeof document !== 'undefined') document.documentElement.lang = this.settings.locale
+      try {
+        // 桌面端原生菜单语言跟随软件语言
+        window.giteeMateDesktop?.setLocale?.(this.settings.locale)
+      } catch {
+        // 非桌面端或旧版本壳忽略
+      }
     },
     bindThemeListener() {
       if (themeListenerBound || typeof window === 'undefined' || !window.matchMedia) return
