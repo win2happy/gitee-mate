@@ -938,6 +938,17 @@ async function gitCommitsOp(cwd, options = {}) {
   const raw = await runRaw('git', args, { cwd, timeoutMs: 30000 })
   if (raw.code !== 0) return { code: raw.code, stdout: '', stderr: raw.rawStderr, durationMs: raw.durationMs, canceled: raw.canceled, timedOut: raw.timedOut }
   const commits = parseCommitLog(raw.rawStdout)
+  // 以当前分支的 upstream 为参照标记提交是否已推送：upstream..HEAD 区间内为仅本地提交
+  const upstreamRef = await runRaw('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], { cwd, timeoutMs: 10000 })
+  const upstream = upstreamRef.code === 0 ? upstreamRef.rawStdout.trim() : ''
+  let unpushedSet = null
+  if (upstream) {
+    const ahead = await runRaw('git', ['rev-list', `${upstream}..HEAD`], { cwd, timeoutMs: 15000 })
+    if (ahead.code === 0) unpushedSet = new Set(ahead.rawStdout.split(/\r?\n/).filter(Boolean))
+  }
+  for (const commit of commits) {
+    commit.pushed = unpushedSet ? !unpushedSet.has(commit.sha) : false
+  }
   return { code: 0, stdout: JSON.stringify(commits), stderr: '', durationMs: raw.durationMs, canceled: false, timedOut: false }
 }
 

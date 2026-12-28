@@ -597,6 +597,8 @@ export interface GitCommit {
   date?: string
   refs?: string
   subject: string
+  /** 是否已包含在当前分支的 upstream 中（无 upstream 或超出远端时为 false） */
+  pushed?: boolean
 }
 
 export interface GitResult {

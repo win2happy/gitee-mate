@@ -155,6 +155,14 @@ export const GIT_COMMAND_REFERENCE: CommandReferenceGroup[] = [
         commandEn: '— (local only, no Git command)',
       },
       {
+        actionZh: '在文件夹中打开',
+        actionEn: 'Show in folder',
+        descZh: '在系统文件管理器中定位并选中该文件（不调用 Git）',
+        descEn: 'Reveal and select the file in the system file manager (no Git command)',
+        commandZh: '—（本地功能，不调用 Git）',
+        commandEn: '— (local only, no Git command)',
+      },
+      {
         actionZh: '查看差异',
         actionEn: 'View diff',
         descZh: '查看文件在工作区或暂存区的差异',
