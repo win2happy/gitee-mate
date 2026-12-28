@@ -11,7 +11,7 @@ import type { GitFileGroup } from '@/stores/gitFileGroups'
 import { useSettingsStore } from '@/stores/settings'
 import { useUiStore } from '@/stores/ui'
 import { isDesktop } from '@/platform/types'
-import { openLocalPath } from '@/platform/git'
+import { openLocalPath, revealLocalPath } from '@/platform/git'
 import DiffView from '@/components/common/DiffView.vue'
 import HunkDiffView from '@/components/git/HunkDiffView.vue'
 import StateBlock from '@/components/common/StateBlock.vue'
@@ -105,6 +105,13 @@ const contentPath = ref('')
 const status = computed(() => ws.value?.status)
 const branches = computed(() => ws.value?.branches ?? [])
 const commits = computed(() => ws.value?.commits ?? [])
+/** 未推送到远端的提交数量：有 upstream 时取 ahead；无 upstream 时按历史标记统计 */
+const unpushedCount = computed(() => {
+  const current = status.value
+  if (!current) return 0
+  if (current.upstream) return Math.max(0, current.ahead || 0)
+  return commits.value.filter((commit) => commit.pushed === false).length
+})
 const remotes = computed(() => ws.value?.remotes ?? [])
 const stashes = computed(() => ws.value?.stashes ?? [])
 const remoteBranches = computed(() => ws.value?.remoteBranches ?? [])
@@ -601,6 +608,19 @@ async function openFolder() {
   }
 }
 
+/** 在系统文件管理器中定位并选中工作区里的单个文件 */
+async function revealFile(file: { path: string }) {
+  const root = repo.value?.localPath
+  if (!root) return
+  const sep = root.includes('\\') ? '\\' : '/'
+  const target = `${root.replace(/[\\/]+$/, '')}${sep}${file.path.replace(/^[\\/]+/, '').replace(/[\\/]/g, sep)}`
+  try {
+    await revealLocalPath(target)
+  } catch (error) {
+    ui.error(error instanceof Error ? error.message : t('git.openFolderFailed'))
+  }
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -784,7 +804,13 @@ async function clearStashes() {
 }
 
 async function refreshCommitsOnly() {
-  await runAction(() => git.refreshCommits(props.repoId, 60, { ...historyFilters }))
+  await runAction(async () => {
+    // 同步刷新分支状态，保证提交历史页签上的未推送数量与 ahead 一致
+    await Promise.all([
+      git.refreshCommits(props.repoId, 60, { ...historyFilters }),
+      git.refreshStatus(props.repoId),
+    ])
+  })
 }
 
 async function applyHistoryFilters() {
@@ -1011,6 +1037,12 @@ onMounted(() => {
           {{ tab.label }}
           <span v-if="tab.key === 'changes' && files.length" class="gm-chip" style="padding: 0 6px">{{ files.length }}</span>
           <span v-else-if="tab.key === 'stash' && stashes.length" class="gm-chip" style="padding: 0 6px">{{ stashes.length }}</span>
+          <span
+            v-else-if="tab.key === 'history' && unpushedCount > 0"
+            class="gm-chip warning"
+            style="padding: 0 6px"
+            :title="t('git.commitNotPushed')"
+          >{{ unpushedCount }}</span>
         </button>
       </div>
     </div>
@@ -1066,6 +1098,7 @@ onMounted(() => {
                 <el-button v-else-if="file.staged" size="small" @click="unstageSingle(file)">{{ t('git.unstage') }}</el-button>
                 <el-button v-else size="small" @click="stageSingle(file)">{{ t('git.stage') }}</el-button>
                 <el-button size="small" type="danger" plain @click="discardSingle(file)">{{ t('git.discard') }}</el-button>
+                <el-button v-if="desktop" size="small" text :title="t('git.revealInFolder')" :aria-label="t('git.revealInFolder')" @click="revealFile(file)"><el-icon><FolderOpened /></el-icon></el-button>
                 <el-button v-if="file.untracked" size="small" text :title="t('git.ignore')" :aria-label="t('git.ignore')" @click="openIgnoreDialog(file)"><el-icon><Hide /></el-icon></el-button>
                 <el-button v-else size="small" text type="danger" :title="t('git.rmFile')" :aria-label="t('git.rmFile')" @click="removeTrackedFile(file)"><el-icon><Delete /></el-icon></el-button>
                 <el-button size="small" text :title="t('git.removeFromGroup')" :aria-label="t('git.removeFromGroup')" @click="assignGroup(file, null)"><el-icon><Close /></el-icon></el-button>
@@ -1090,6 +1123,7 @@ onMounted(() => {
                 <el-button size="small" @click="resolveConflict(file, 'ours')">{{ t('git.conflictOurs') }}</el-button>
                 <el-button size="small" @click="resolveConflict(file, 'theirs')">{{ t('git.conflictTheirs') }}</el-button>
                 <el-button size="small" @click="stageSingle(file)">{{ t('git.stage') }}</el-button>
+                <el-button v-if="desktop" size="small" text :title="t('git.revealInFolder')" :aria-label="t('git.revealInFolder')" @click="revealFile(file)"><el-icon><FolderOpened /></el-icon></el-button>
                 <el-dropdown trigger="click" @command="(cmd: string) => onGroupCommand(file, cmd)">
                   <el-button size="small" text :title="t('git.moveToGroup')" :aria-label="t('git.moveToGroup')"><el-icon><FolderAdd /></el-icon></el-button>
                   <template #dropdown>
@@ -1119,6 +1153,7 @@ onMounted(() => {
               <div class="gm-flex-wrap gm-flex" style="gap: 4px; justify-content: flex-end">
                 <el-button v-if="canViewContent(file)" size="small" @click="viewFileContent(file)"><el-icon><Document /></el-icon><span>{{ t('git.viewContent') }}</span></el-button>
                 <el-button size="small" @click="unstageSingle(file)">{{ t('git.unstage') }}</el-button>
+                <el-button v-if="desktop" size="small" text :title="t('git.revealInFolder')" :aria-label="t('git.revealInFolder')" @click="revealFile(file)"><el-icon><FolderOpened /></el-icon></el-button>
                 <el-button size="small" text type="danger" :title="t('git.rmFile')" :aria-label="t('git.rmFile')" @click="removeTrackedFile(file)"><el-icon><Delete /></el-icon></el-button>
                 <el-dropdown trigger="click" @command="(cmd: string) => onGroupCommand(file, cmd)">
                   <el-button size="small" text :title="t('git.moveToGroup')" :aria-label="t('git.moveToGroup')"><el-icon><FolderAdd /></el-icon></el-button>
@@ -1150,6 +1185,7 @@ onMounted(() => {
                 <el-button size="small" @click="viewFileDiff(file)">{{ t('git.viewDiff') }}</el-button>
                 <el-button size="small" @click="stageSingle(file)">{{ t('git.stage') }}</el-button>
                 <el-button size="small" type="danger" plain @click="discardSingle(file)">{{ t('git.discard') }}</el-button>
+                <el-button v-if="desktop" size="small" text :title="t('git.revealInFolder')" :aria-label="t('git.revealInFolder')" @click="revealFile(file)"><el-icon><FolderOpened /></el-icon></el-button>
                 <el-button size="small" text type="danger" :title="t('git.rmFile')" :aria-label="t('git.rmFile')" @click="removeTrackedFile(file)"><el-icon><Delete /></el-icon></el-button>
                 <el-dropdown trigger="click" @command="(cmd: string) => onGroupCommand(file, cmd)">
                   <el-button size="small" text :title="t('git.moveToGroup')" :aria-label="t('git.moveToGroup')"><el-icon><FolderAdd /></el-icon></el-button>
@@ -1184,6 +1220,7 @@ onMounted(() => {
                 <el-button size="small" @click="viewFileContent(file)"><el-icon><Document /></el-icon><span>{{ t('git.viewContent') }}</span></el-button>
                 <el-button size="small" @click="trackSingle(file)">{{ t('git.track') }}</el-button>
                 <el-button size="small" type="danger" plain @click="discardSingle(file)">{{ t('git.discard') }}</el-button>
+                <el-button v-if="desktop" size="small" text :title="t('git.revealInFolder')" :aria-label="t('git.revealInFolder')" @click="revealFile(file)"><el-icon><FolderOpened /></el-icon></el-button>
                 <el-button size="small" text :title="t('git.ignore')" :aria-label="t('git.ignore')" @click="openIgnoreDialog(file)"><el-icon><Hide /></el-icon></el-button>
                 <el-dropdown trigger="click" @command="(cmd: string) => onGroupCommand(file, cmd)">
                   <el-button size="small" text :title="t('git.moveToGroup')" :aria-label="t('git.moveToGroup')"><el-icon><FolderAdd /></el-icon></el-button>
@@ -1375,6 +1412,8 @@ onMounted(() => {
                 <span>{{ commit.authorName }}</span>
                 <span>{{ formatRelative(commit.date, settingsStore.locale) }}</span>
                 <span v-if="commit.refs" class="gm-chip primary gm-small">{{ commit.refs }}</span>
+                <span v-if="commit.pushed === false" class="gm-chip warning gm-small">{{ t('git.commitNotPushed') }}</span>
+                <span v-else-if="commit.pushed === true" class="gm-chip success gm-small">{{ t('git.commitPushed') }}</span>
               </div>
             </div>
             <el-icon class="gm-muted"><View /></el-icon>
