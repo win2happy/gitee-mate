@@ -35,7 +35,8 @@ const PROJECT_ROOT = path.resolve(__dirname, '..')
 const TMP_ROOT = isDev ? path.join(PROJECT_ROOT, 'tmp') : path.join(app.getPath('userData'), 'tmp')
 if (isDev) {
   // 开发模式：Electron 的会话、缓存、日志等运行期文件统一放进仓库 tmp/（已加入 .gitignore）
-  app.setPath('userData', path.join(TMP_ROOT, 'user-data'))
+  // 冒烟测试可通过环境变量指向独立目录，避免与正在运行的开发窗口共用单实例锁与 IndexedDB
+  app.setPath('userData', process.env.GITEE_MATE_USER_DATA || path.join(TMP_ROOT, 'user-data'))
 }
 
 const DOWNLOAD_TMP = path.join(TMP_ROOT, 'downloads')

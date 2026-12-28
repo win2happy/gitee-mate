@@ -1,6 +1,6 @@
 {
   "name": "gitee-mate",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "GiteeMate - Gitee 多账号仓库、代码与协作管理工具（非 Gitee 官方产品）",
   "author": "GiteeMate Contributors",
@@ -78,6 +78,7 @@
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "element-plus": "^2.14.10",
+    "emf-converter": "^5.1.1",
     "fake-indexeddb": "^6.0.0",
     "highlight.js": "^11.13.0",
     "jsdom": "^26.1.0",

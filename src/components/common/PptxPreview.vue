@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, FullScreen, Close } from '@element-plus/icons-vu
 import { useFullscreenPreview } from '@/composables/useFullscreenPreview'
 import { init } from 'pptx-preview'
 import JSZip from 'jszip'
+import { buildPptxMediaIndex, resolvePptxMediaPath, type PptxMediaIndex } from '@/shared/pptxMedia'
 
 /**
  * PowerPoint（.pptx）本地预览：纯前端解析 OOXML 并渲染幻灯片，
@@ -13,12 +14,55 @@ import JSZip from 'jszip'
 const props = defineProps<{ blob: Blob; filename?: string }>()
 const { t } = useI18n()
 
+interface PptxInternals {
+  medias?: Record<string, string>
+  getMedia?: (path: string) => string | undefined
+}
+
 interface ViewerLike {
   slideCount: number
   currentIndex: number
+  pptx?: PptxInternals
   preview(file: ArrayBuffer): Promise<unknown>
   renderSingleSlide(index: number): void
   destroy(): void
+}
+
+/** 将 EMF / WMF 矢量图栅格化为 PNG data URL（按需加载转换器，避免增大首屏与常规 PPT 预览体积） */
+async function convertVectorImage(bytes: Uint8Array): Promise<string | undefined> {
+  try {
+    const { convertMetafileToDataUrl } = await import('emf-converter')
+    const url = await convertMetafileToDataUrl(bytes, {
+      maxWidth: 2048,
+      maxHeight: 2048,
+      gdiAntialias: true,
+    })
+    return url || undefined
+  } catch (error) {
+    console.warn('[PptxPreview] vector image conversion failed', error)
+    return undefined
+  }
+}
+
+/**
+ * 用 zip 包内完整的图片索引接管解析库的 getMedia：
+ * 修正非 image* 命名、相对路径写法和 svg / webp / bmp 等 MIME 错误导致的图片无法显示，
+ * 并把 Chromium 无法解码的 EMF / WMF 矢量图转换为 PNG。
+ * 返回 true 表示接管成功（需要重绘当前页让 <img> 使用新地址）。
+ */
+async function patchViewerMedia(instance: ViewerLike, buffer: ArrayBuffer): Promise<boolean> {
+  const internals = instance.pptx
+  if (!internals) return false
+  const existing: Record<string, string | undefined> = { ...(internals.medias || {}) }
+  let index: PptxMediaIndex
+  try {
+    index = await buildPptxMediaIndex(buffer.slice(0), existing, convertVectorImage)
+  } catch {
+    return false
+  }
+  const fallback = internals.getMedia ? internals.getMedia.bind(internals) : (path: string) => existing[path]
+  internals.getMedia = (path: string) => resolvePptxMediaPath(path, index) ?? fallback(path)
+  return true
 }
 
 const hostRef = ref<HTMLElement | null>(null)
@@ -129,10 +173,12 @@ async function render(keepPage = 1) {
     viewer = instance
     await instance.preview(buffer)
     if (run !== seq) return
+    const mediaPatched = await patchViewerMedia(instance, buffer)
+    if (run !== seq) return
     slideCount.value = instance.slideCount
     const target = Math.min(Math.max(1, keepPage), Math.max(1, instance.slideCount))
     currentPage.value = target
-    if (target > 1) instance.renderSingleSlide(target - 1)
+    if (mediaPatched || target > 1) instance.renderSingleSlide(target - 1)
     loading.value = false
   } catch (err) {
     if (run !== seq) return
