@@ -47,6 +47,10 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
   },
+  optimizeDeps: {
+    // 该包仅在遇到 EMF/WMF 图片时按需动态加载；预构建会触发依赖缓存重建，直接按原生 ESM 提供
+    exclude: ['emf-converter'],
+  },
   build: {
     outDir: 'dist',
     emptyOutDir: true,
