@@ -170,8 +170,10 @@ jobs:
         run: |
           SOURCE_VERSION="$(node -p "JSON.parse(require('fs').readFileSync('version.json','utf8')).version")"
           if [ "$SOURCE_VERSION" != "${{ steps.tag.outputs.version }}" ]; then
-            echo "::warning::version.json version ($SOURCE_VERSION) does not match release tag (${{ steps.tag.outputs.version }})"
+            echo "::error::version.json version ($SOURCE_VERSION) does not match release tag (${{ steps.tag.outputs.version }}). Commit the version bump first, then tag/release that commit."
+            exit 1
           fi
+          echo "version.json matches release version $SOURCE_VERSION"
 
       - name: Prepare release files
         run: |
@@ -199,6 +201,12 @@ jobs:
             cp "$SRC" "$DEST"
             echo "Prepared $DEST from $SRC"
           done
+          EXPECTED_EXE="upload/GiteeMate-${VERSION}-x64.exe"
+          if [ ! -f "$EXPECTED_EXE" ]; then
+            echo "::error::Windows installer name does not match release version ${VERSION}; expected ${EXPECTED_EXE}"
+            ls -lh upload/
+            exit 1
+          fi
           ls -lh upload/
 
       - name: Create GitHub Release
