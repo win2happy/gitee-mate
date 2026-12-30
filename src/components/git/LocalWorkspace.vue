@@ -46,6 +46,7 @@ const stashForm = reactive({ message: '' })
 const stashSelection = ref<string[]>([])
 const expandedStashRef = ref('')
 const amendMode = ref(false)
+const commitOptions = reactive({ noVerify: false, allowEmpty: false, signoff: false })
 const historyFilters = reactive({ path: '', author: '', keyword: '' })
 
 const deleteBranchDialog = ref(false)
@@ -343,17 +344,23 @@ async function submitCommit() {
       ui.warn(t('git.commitNeedMessage'))
       return
     }
-    if (!stagedFiles.value.length) {
+    if (!stagedFiles.value.length && !commitOptions.allowEmpty) {
       ui.warn(t('git.commitNeedStaged'))
       return
     }
   }
-  await runAction(async () => {
-    await git.commit(props.repoId, message, wasAmend, completingMerge && !message)
+  try {
+    await git.commit(props.repoId, message, wasAmend, completingMerge && !message, { ...commitOptions })
     commitMessage.value = ''
     amendMode.value = false
+    commitOptions.allowEmpty = false
     selectedPaths.value = []
-  }, wasAmend ? t('git.amendSuccess') : t('git.commitSuccess'))
+    ui.success(wasAmend ? t('git.amendSuccess') : t('git.commitSuccess'))
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error)
+    if (text === t('git.taskCanceled')) ui.warn(text)
+    else ui.error(text)
+  }
 }
 
 function openStashDialog(preselected?: string[]) {
@@ -949,6 +956,9 @@ watch(
     compareBase.value = ''
     compareHead.value = ''
     amendMode.value = false
+    commitOptions.noVerify = false
+    commitOptions.allowEmpty = false
+    commitOptions.signoff = false
     historyFilters.path = ''
     historyFilters.author = ''
     historyFilters.keyword = ''
@@ -1242,11 +1252,15 @@ onMounted(() => {
       <div class="gm-card-title" style="margin-bottom: 8px">{{ t('git.commitPanel') }}</div>
       <div class="gm-flex-wrap gm-flex gm-mb-8" style="gap: 4px 10px; align-items: center">
         <el-checkbox v-model="amendMode">{{ t('git.amendMode') }}</el-checkbox>
-        <span class="gm-small gm-tertiary">{{ t('git.amendHint') }}</span>
+        <el-checkbox v-model="commitOptions.noVerify" :title="t('git.commitOptionNoVerifyHint')">{{ t('git.commitOptionNoVerify') }}</el-checkbox>
+        <el-checkbox v-model="commitOptions.allowEmpty" :title="t('git.commitOptionAllowEmptyHint')">{{ t('git.commitOptionAllowEmpty') }}</el-checkbox>
+        <el-checkbox v-model="commitOptions.signoff" :title="t('git.commitOptionSignoffHint')">{{ t('git.commitOptionSignoff') }}</el-checkbox>
+        <span v-if="amendMode" class="gm-small gm-tertiary">{{ t('git.amendHint') }}</span>
       </div>
       <el-input v-model="commitMessage" type="textarea" :rows="3" :placeholder="t('git.commitMessagePlaceholder')" maxlength="500" show-word-limit />
       <div class="gm-flex-wrap gm-flex gm-mt-8">
-        <el-button type="primary" :loading="!!ws?.busy" :disabled="amendMode ? (!stagedFiles.length && !commitMessage.trim()) : (!mergeCanComplete && (!stagedFiles.length || !commitMessage.trim()))" @click="submitCommit">{{ t('git.commit') }}{{ amendMode ? ' (Amend)' : '' }}（{{ stagedFiles.length }}）</el-button>
+        <el-button type="primary" :loading="!!ws?.busy" :disabled="amendMode ? (!stagedFiles.length && !commitMessage.trim()) : (!mergeCanComplete && (!commitMessage.trim() || (!stagedFiles.length && !commitOptions.allowEmpty)))" @click="submitCommit">{{ t('git.commit') }}{{ amendMode ? ' (Amend)' : '' }}（{{ stagedFiles.length }}）</el-button>
+        <el-button v-if="git.commitTask.taskId && git.commitTask.repoId === props.repoId" type="danger" plain :loading="git.commitTask.canceling" @click="git.cancelCommit()">{{ t('git.cancelCommit') }}</el-button>
         <span class="gm-small gm-tertiary">{{ stagedFiles.length ? t('git.statusSummary', { staged: stagedFiles.length, modified: unstagedFiles.length, untracked: untrackedFiles.length, conflicted: conflictedFiles.length }) : t('git.commitNeedStaged') }}</span>
       </div>
       <el-alert v-if="status?.conflicted" type="warning" :closable="false" show-icon :title="t('git.conflictHint')" class="gm-mt-8" />

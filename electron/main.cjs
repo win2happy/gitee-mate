@@ -154,11 +154,70 @@ function runProcess(bin, args, options = {}) {
       }
     }
     const taskId = options.taskId
-    if (taskId) activeProcesses.set(taskId, { child, get canceled() { return canceled }, get timedOut() { return timedOut } })
+    let timer = null
+    const finish = (code, spawnError) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      if (taskId) activeProcesses.delete(taskId)
+      if (options.collectRaw) {
+        resolve({
+          code: code == null ? -1 : code,
+          rawStdout: stdout,
+          rawStderr: stderr,
+          durationMs: Date.now() - startedAt,
+          canceled,
+          timedOut,
+        })
+        return
+      }
+      resolve({
+        code: code == null ? -1 : code,
+        stdout: limitText(redactText(spawnError ? `${stdout}${spawnError.message}` : stdout, options.secrets)),
+        stderr: limitText(redactText(spawnError ? `${stderr}${spawnError.message}` : stderr, options.secrets)),
+        durationMs: Date.now() - startedAt,
+        canceled,
+        timedOut,
+        ...(spawnError ? { spawnError: true } : {}),
+      })
+    }
+    const abortStreams = () => {
+      try {
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+        child.stdin?.destroy()
+      } catch {
+        // ignore stream teardown failures
+      }
+    }
+    // 取消/超时立即结束等待：Windows 上 git 钩子等孙进程可能仍占用管道，
+    // 不能依赖 close 事件，否则 UI 会一直处于忙碌状态
+    const cancelTask = () => {
+      if (settled) return
+      canceled = true
+      killTree(child)
+      abortStreams()
+      finish(-1)
+    }
+    if (taskId) {
+      activeProcesses.set(taskId, {
+        child,
+        cancel: cancelTask,
+        get canceled() {
+          return canceled
+        },
+        get timedOut() {
+          return timedOut
+        },
+      })
+    }
     const timeoutMs = options.timeoutMs || 60000
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
+      if (settled) return
       timedOut = true
       killTree(child)
+      abortStreams()
+      finish(-1)
     }, timeoutMs)
 
     child.stdout.on('data', (chunk) => {
@@ -172,29 +231,10 @@ function runProcess(bin, args, options = {}) {
       if (options.onOutput) options.onOutput({ stream: 'stderr', text })
     })
     child.on('error', (error) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (taskId) activeProcesses.delete(taskId)
-      resolve({ code: -1, stdout, stderr: `${stderr}${error.message}`, durationMs: Date.now() - startedAt, canceled, timedOut, spawnError: true })
+      finish(-1, error)
     })
     child.on('close', (code) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (taskId) activeProcesses.delete(taskId)
-      if (options.collectRaw) {
-        resolve({ code: code == null ? -1 : code, rawStdout: stdout, rawStderr: stderr, durationMs: Date.now() - startedAt, canceled, timedOut })
-        return
-      }
-      resolve({
-        code: code == null ? -1 : code,
-        stdout: limitText(redactText(stdout, options.secrets)),
-        stderr: limitText(redactText(stderr, options.secrets)),
-        durationMs: Date.now() - startedAt,
-        canceled,
-        timedOut,
-      })
+      finish(code)
     })
     if (options.onChild) options.onChild(child)
   })
@@ -1238,17 +1278,23 @@ async function handleGitRun(event, payload) {
       }
       case 'commit': {
         const message = String(params.message || '').trim()
+        const options = params.options && typeof params.options === 'object' ? params.options : {}
+        const extraFlags = []
+        if (options.noVerify === true) extraFlags.push('--no-verify')
+        if (options.allowEmpty === true) extraFlags.push('--allow-empty')
+        if (options.signoff === true) extraFlags.push('--signoff')
         if (params.amend) {
-          args = ['commit', '--amend']
+          args = ['commit', '--amend', ...extraFlags]
           if (message) args.push('-m', message)
           else args.push('--no-edit')
         } else if (params.noEdit && !message) {
-          args = ['commit', '--no-edit']
+          args = ['commit', '--no-edit', ...extraFlags]
         } else {
           if (!message) throw new Error('提交信息不能为空')
-          args = ['commit', '-m', message]
+          args = ['commit', ...extraFlags, '-m', message]
         }
-        result = await runProcess('git', args, common)
+        const taskId = typeof params.taskId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(params.taskId) ? params.taskId : undefined
+        result = await runProcess('git', args, { ...common, timeoutMs: 30 * 60 * 1000, taskId })
         break
       }
       case 'reset': {
@@ -1522,7 +1568,10 @@ function registerGitIpc() {
   ipcMain.handle('git:run', handleGitRun)
   ipcMain.handle('git:cancel', (_event, payload = {}) => {
     const entry = activeProcesses.get(payload.taskId)
-    if (entry) killTree(entry.child)
+    if (entry) {
+      if (typeof entry.cancel === 'function') entry.cancel()
+      else killTree(entry.child)
+    }
     return true
   })
 }

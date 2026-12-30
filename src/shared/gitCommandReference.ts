@@ -189,10 +189,18 @@ export const GIT_COMMAND_REFERENCE: CommandReferenceGroup[] = [
       {
         actionZh: '提交',
         actionEn: 'Commit',
-        descZh: '用填写的提交信息创建新提交',
-        descEn: 'Create a new commit with the entered message',
-        commandZh: 'git commit -m <message>',
-        commandEn: 'git commit -m <message>',
+        descZh: '用填写的提交信息创建新提交；可勾选 --no-verify 跳过钩子、--allow-empty 允许空提交、--signoff 追加签名',
+        descEn: 'Create a new commit with the entered message; optionally pass --no-verify, --allow-empty or --signoff',
+        commandZh: 'git commit -m <message> [--no-verify] [--allow-empty] [--signoff]',
+        commandEn: 'git commit -m <message> [--no-verify] [--allow-empty] [--signoff]',
+      },
+      {
+        actionZh: '取消提交',
+        actionEn: 'Cancel commit',
+        descZh: '终止正在运行的 git commit 进程（例如耗时较长的提交钩子），不会生成提交',
+        descEn: 'Terminate a running git commit process (e.g. slow hooks) without creating a commit',
+        commandZh: '—（终止运行中的进程，不调用新的 Git 命令）',
+        commandEn: '— (terminate the running process, no new Git command)',
       },
       {
         actionZh: '修改上次提交（Amend）',
