@@ -46,6 +46,7 @@ const stashForm = reactive({ message: '' })
 const stashSelection = ref<string[]>([])
 const expandedStashRef = ref('')
 const amendMode = ref(false)
+const commitOptions = reactive({ noVerify: false, allowEmpty: false, signoff: false })
 const historyFilters = reactive({ path: '', author: '', keyword: '' })
 
 const deleteBranchDialog = ref(false)
@@ -93,6 +94,12 @@ const groupedFiles = computed(() => {
 })
 
 const ungroupedFiles = computed(() => files.value.filter((f) => !groupOf(f)))
+const selectedGroupedFiles = computed(() =>
+  selectedPaths.value.filter((filePath) => {
+    const gid = groupAssignments.value[filePath]
+    return !!gid && repoGroups.value.some((group) => group.id === gid)
+  }),
+)
 const ungroupedStaged = computed(() => ungroupedFiles.value.filter((f) => f.staged))
 const ungroupedUnstaged = computed(() => ungroupedFiles.value.filter((f) => !f.staged && !f.untracked && !f.conflicted))
 const ungroupedUntracked = computed(() => ungroupedFiles.value.filter((f) => f.untracked))
@@ -207,15 +214,17 @@ async function promptGroupName(title: string, initial: string): Promise<string |
   }
 }
 
-async function createGroup(assignFiles: string[] = []) {
+async function createGroup(assignFiles: string[] = []): Promise<boolean> {
   const name = await promptGroupName(t('git.newGroupTitle'), t('git.newGroupPromptDefault'))
-  if (!name) return
+  if (!name) return false
   try {
     const group = groupsStore.addGroup(props.repoId, name)
     if (assignFiles.length) groupsStore.assignFiles(props.repoId, assignFiles, group.id)
     collapsedGroups[group.id] = false
+    return true
   } catch (error) {
     ui.error(errorMessage(error))
+    return false
   }
 }
 
@@ -249,6 +258,24 @@ async function onGroupCommand(file: GitFileStatus, command: string) {
     return
   }
   if (command.startsWith('g:')) assignGroup(file, command.slice(2))
+}
+
+async function onBatchGroupCommand(command: string) {
+  const paths = [...selectedPaths.value]
+  if (!paths.length) return
+  if (command === 'new') {
+    if (await createGroup(paths)) selectedPaths.value = []
+    return
+  }
+  if (command === 'ungroup') {
+    groupsStore.assignFiles(props.repoId, paths, null)
+    selectedPaths.value = []
+    return
+  }
+  if (command.startsWith('g:')) {
+    groupsStore.assignFiles(props.repoId, paths, command.slice(2))
+    selectedPaths.value = []
+  }
 }
 
 async function refresh() {
@@ -343,17 +370,23 @@ async function submitCommit() {
       ui.warn(t('git.commitNeedMessage'))
       return
     }
-    if (!stagedFiles.value.length) {
+    if (!stagedFiles.value.length && !commitOptions.allowEmpty) {
       ui.warn(t('git.commitNeedStaged'))
       return
     }
   }
-  await runAction(async () => {
-    await git.commit(props.repoId, message, wasAmend, completingMerge && !message)
+  try {
+    await git.commit(props.repoId, message, wasAmend, completingMerge && !message, { ...commitOptions })
     commitMessage.value = ''
     amendMode.value = false
+    commitOptions.allowEmpty = false
     selectedPaths.value = []
-  }, wasAmend ? t('git.amendSuccess') : t('git.commitSuccess'))
+    ui.success(wasAmend ? t('git.amendSuccess') : t('git.commitSuccess'))
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error)
+    if (text === t('git.taskCanceled')) ui.warn(text)
+    else ui.error(text)
+  }
 }
 
 function openStashDialog(preselected?: string[]) {
@@ -949,6 +982,9 @@ watch(
     compareBase.value = ''
     compareHead.value = ''
     amendMode.value = false
+    commitOptions.noVerify = false
+    commitOptions.allowEmpty = false
+    commitOptions.signoff = false
     historyFilters.path = ''
     historyFilters.author = ''
     historyFilters.keyword = ''
@@ -1058,6 +1094,16 @@ onMounted(() => {
           <el-button size="small" :disabled="!stagedFiles.length" @click="showStagedDiff"><el-icon><View /></el-icon><span>{{ t('git.diffStaged') }}</span></el-button>
           <el-button size="small" :disabled="!selectedPaths.length" @click="openStashDialog(selectedPaths)"><el-icon><Download /></el-icon><span>{{ t('git.stashSelected') }}</span></el-button>
           <el-button size="small" @click="createGroup()"><el-icon><FolderAdd /></el-icon><span>{{ t('git.newGroup') }}</span></el-button>
+          <el-dropdown trigger="click" :disabled="!selectedPaths.length" @command="(cmd: string) => onBatchGroupCommand(cmd)">
+            <el-button size="small" :disabled="!selectedPaths.length"><el-icon><FolderAdd /></el-icon><span>{{ t('git.moveToGroup') }}<template v-if="selectedPaths.length">（{{ selectedPaths.length }}）</template></span></el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item v-for="g in repoGroups" :key="g.id" :command="`g:${g.id}`">{{ g.name }}</el-dropdown-item>
+                <el-dropdown-item command="new" :divided="repoGroups.length > 0">{{ t('git.newGroup') }}</el-dropdown-item>
+                <el-dropdown-item v-if="selectedGroupedFiles.length" command="ungroup" :divided="true">{{ t('git.removeFromGroup') }}</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <el-button size="small" @click="openIgnoredDialog"><el-icon><Hide /></el-icon><span>{{ t('git.ignoredFiles') }}</span></el-button>
           <el-button size="small" @click="promptRemoveTracked"><el-icon><Delete /></el-icon><span>{{ t('git.rmTrackedFile') }}</span></el-button>
         </div>
@@ -1242,11 +1288,15 @@ onMounted(() => {
       <div class="gm-card-title" style="margin-bottom: 8px">{{ t('git.commitPanel') }}</div>
       <div class="gm-flex-wrap gm-flex gm-mb-8" style="gap: 4px 10px; align-items: center">
         <el-checkbox v-model="amendMode">{{ t('git.amendMode') }}</el-checkbox>
-        <span class="gm-small gm-tertiary">{{ t('git.amendHint') }}</span>
+        <el-checkbox v-model="commitOptions.noVerify" :title="t('git.commitOptionNoVerifyHint')">{{ t('git.commitOptionNoVerify') }}</el-checkbox>
+        <el-checkbox v-model="commitOptions.allowEmpty" :title="t('git.commitOptionAllowEmptyHint')">{{ t('git.commitOptionAllowEmpty') }}</el-checkbox>
+        <el-checkbox v-model="commitOptions.signoff" :title="t('git.commitOptionSignoffHint')">{{ t('git.commitOptionSignoff') }}</el-checkbox>
+        <span v-if="amendMode" class="gm-small gm-tertiary">{{ t('git.amendHint') }}</span>
       </div>
       <el-input v-model="commitMessage" type="textarea" :rows="3" :placeholder="t('git.commitMessagePlaceholder')" maxlength="500" show-word-limit />
       <div class="gm-flex-wrap gm-flex gm-mt-8">
-        <el-button type="primary" :loading="!!ws?.busy" :disabled="amendMode ? (!stagedFiles.length && !commitMessage.trim()) : (!mergeCanComplete && (!stagedFiles.length || !commitMessage.trim()))" @click="submitCommit">{{ t('git.commit') }}{{ amendMode ? ' (Amend)' : '' }}（{{ stagedFiles.length }}）</el-button>
+        <el-button type="primary" :loading="!!ws?.busy" :disabled="amendMode ? (!stagedFiles.length && !commitMessage.trim()) : (!mergeCanComplete && (!commitMessage.trim() || (!stagedFiles.length && !commitOptions.allowEmpty)))" @click="submitCommit">{{ t('git.commit') }}{{ amendMode ? ' (Amend)' : '' }}（{{ stagedFiles.length }}）</el-button>
+        <el-button v-if="git.commitTask.taskId && git.commitTask.repoId === props.repoId" type="danger" plain :loading="git.commitTask.canceling" @click="git.cancelCommit()">{{ t('git.cancelCommit') }}</el-button>
         <span class="gm-small gm-tertiary">{{ stagedFiles.length ? t('git.statusSummary', { staged: stagedFiles.length, modified: unstagedFiles.length, untracked: untrackedFiles.length, conflicted: conflictedFiles.length }) : t('git.commitNeedStaged') }}</span>
       </div>
       <el-alert v-if="status?.conflicted" type="warning" :closable="false" show-icon :title="t('git.conflictHint')" class="gm-mt-8" />

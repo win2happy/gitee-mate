@@ -171,6 +171,11 @@ export const useLocalGitStore = defineStore('localGit', {
       percent: 0,
       canceling: false,
     },
+    commitTask: {
+      taskId: '',
+      repoId: '',
+      canceling: false,
+    },
     linking: false,
     workspaces: {} as Record<string, WorkspaceState>,
   }),
@@ -693,12 +698,29 @@ export const useLocalGitStore = defineStore('localGit', {
         ws.operation = undefined
       }
     },
-    async commit(id: string, message: string, amend = false, noEdit = false) {
+    async commit(
+      id: string,
+      message: string,
+      amend = false,
+      noEdit = false,
+      options: { noVerify?: boolean; allowEmpty?: boolean; signoff?: boolean } = {},
+    ) {
       const repo = this.repoOrThrow(id)
       if (!amend && !noEdit && !message.trim()) throw new Error(t('git.commitNeedMessage'))
-      await this.runMutation(id, 'commit', () =>
-        runGit('commit', { path: repo.localPath, message: message.trim(), amend, noEdit }),
-      )
+      const taskId = uniqueId('commit')
+      this.commitTask = { taskId, repoId: id, canceling: false }
+      try {
+        await this.runMutation(id, 'commit', () =>
+          runGit('commit', { path: repo.localPath, message: message.trim(), amend, noEdit, taskId, options }),
+        )
+      } finally {
+        if (this.commitTask.taskId === taskId) this.commitTask = { taskId: '', repoId: '', canceling: false }
+      }
+    },
+    async cancelCommit() {
+      if (!this.commitTask.taskId || this.commitTask.canceling) return
+      this.commitTask.canceling = true
+      await cancelGitTask(this.commitTask.taskId)
     },
     async reset(id: string, sha: string, mode: 'soft' | 'mixed' | 'hard' = 'mixed') {
       const repo = this.repoOrThrow(id)
