@@ -39,6 +39,7 @@
 - [ ] `npm run desktop:build` 生成 Windows x64 NSIS 安装包到 `release/`
 - [ ] 安装包在干净的 Windows 10/11 x64 环境安装、启动、卸载验证
 - [ ] Android 壳使用 Android Studio 构建 APK/AAB，并在 Android 8.0+ 真机/模拟器验证：WebView 加载、安全存储、安全检测、截屏保护、分享、系统下载
+- [ ] GitHub Release 仅包含已签名 `GiteeMate-<version>.apk`（v1/v2/v3 签名齐全、应用图标为项目自有图标），不附带 debug/unsigned 包
 - [ ] 图标、应用名称、版本号、版权、许可证、隐私说明与「非 Gitee 官方产品」声明齐全
 
 ## 性能与可靠性

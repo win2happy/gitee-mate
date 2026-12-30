@@ -43,6 +43,8 @@ npm run version:sync        # 将 version.json 的版本号同步到 package.jso
 
 Android 工程位于 `android/`，使用 Android Studio 或 Gradle 8.7+ 打开构建（compileSdk 34，minSdk 26）。Web 构建产物 `android/app/src/main/assets/www/` 为生成物，不提交到 git。
 
+GitHub Actions 构建 Android Release 需在仓库 Secrets 配置 `ANDROID_KEYSTORE_BASE64`（keystore 文件的 base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。签名同时启用 v1/v2/v3 方案，发布页仅保留已签名的 `GiteeMate-<version>.apk`。
+
 ## 临时文件策略
 
 所有本程序产生的临时/缓存文件都写入仓库根目录的 `tmp/`，不提交到 git：
