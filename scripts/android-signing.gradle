@@ -5,22 +5,31 @@
 def keystoreFileName = System.getenv("ANDROID_KEYSTORE_PATH") ?: "giteemate-keystore.jks"
 def keystoreFile = file(keystoreFileName)
 
+def missingSigningEnv = ["ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"].findAll { !System.getenv(it) }
+if (missingSigningEnv) {
+    throw new GradleException("[GiteeMate] Missing Android signing env: ${missingSigningEnv.join(', ')}")
+}
+
 if (!keystoreFile.exists()) {
-    logger.warn("[GiteeMate] Android keystore not found: ${keystoreFile}, release signing skipped")
-} else {
-    android {
-        signingConfigs {
-            release {
-                storeFile keystoreFile
-                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("ANDROID_KEY_ALIAS")
-                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
-            }
+    throw new GradleException("[GiteeMate] Android keystore not found: ${keystoreFile}")
+}
+
+android {
+    signingConfigs {
+        release {
+            storeFile keystoreFile
+            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            // minSdk 26 时 AGP 默认只开启 v2，部分国产 ROM 安装器会解析失败并显示 package info is null
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
-        buildTypes {
-            release {
-                signingConfig signingConfigs.release
-            }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
         }
     }
 }

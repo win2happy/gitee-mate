@@ -23,6 +23,15 @@ android {
         versionName = appVersionName
     }
 
+    signingConfigs {
+        // debug 包同样显式开启三套签名，避免部分 ROM 安装器无法解析 v2-only APK
+        debug {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+    }
+
     buildTypes {
         release {
             // Groovy DSL：属性名为 minifyEnabled（isMinifyEnabled 仅适用于 Kotlin DSL）
