@@ -94,6 +94,12 @@ const groupedFiles = computed(() => {
 })
 
 const ungroupedFiles = computed(() => files.value.filter((f) => !groupOf(f)))
+const selectedGroupedFiles = computed(() =>
+  selectedPaths.value.filter((filePath) => {
+    const gid = groupAssignments.value[filePath]
+    return !!gid && repoGroups.value.some((group) => group.id === gid)
+  }),
+)
 const ungroupedStaged = computed(() => ungroupedFiles.value.filter((f) => f.staged))
 const ungroupedUnstaged = computed(() => ungroupedFiles.value.filter((f) => !f.staged && !f.untracked && !f.conflicted))
 const ungroupedUntracked = computed(() => ungroupedFiles.value.filter((f) => f.untracked))
@@ -208,15 +214,17 @@ async function promptGroupName(title: string, initial: string): Promise<string |
   }
 }
 
-async function createGroup(assignFiles: string[] = []) {
+async function createGroup(assignFiles: string[] = []): Promise<boolean> {
   const name = await promptGroupName(t('git.newGroupTitle'), t('git.newGroupPromptDefault'))
-  if (!name) return
+  if (!name) return false
   try {
     const group = groupsStore.addGroup(props.repoId, name)
     if (assignFiles.length) groupsStore.assignFiles(props.repoId, assignFiles, group.id)
     collapsedGroups[group.id] = false
+    return true
   } catch (error) {
     ui.error(errorMessage(error))
+    return false
   }
 }
 
@@ -250,6 +258,24 @@ async function onGroupCommand(file: GitFileStatus, command: string) {
     return
   }
   if (command.startsWith('g:')) assignGroup(file, command.slice(2))
+}
+
+async function onBatchGroupCommand(command: string) {
+  const paths = [...selectedPaths.value]
+  if (!paths.length) return
+  if (command === 'new') {
+    if (await createGroup(paths)) selectedPaths.value = []
+    return
+  }
+  if (command === 'ungroup') {
+    groupsStore.assignFiles(props.repoId, paths, null)
+    selectedPaths.value = []
+    return
+  }
+  if (command.startsWith('g:')) {
+    groupsStore.assignFiles(props.repoId, paths, command.slice(2))
+    selectedPaths.value = []
+  }
 }
 
 async function refresh() {
@@ -1068,6 +1094,16 @@ onMounted(() => {
           <el-button size="small" :disabled="!stagedFiles.length" @click="showStagedDiff"><el-icon><View /></el-icon><span>{{ t('git.diffStaged') }}</span></el-button>
           <el-button size="small" :disabled="!selectedPaths.length" @click="openStashDialog(selectedPaths)"><el-icon><Download /></el-icon><span>{{ t('git.stashSelected') }}</span></el-button>
           <el-button size="small" @click="createGroup()"><el-icon><FolderAdd /></el-icon><span>{{ t('git.newGroup') }}</span></el-button>
+          <el-dropdown trigger="click" :disabled="!selectedPaths.length" @command="(cmd: string) => onBatchGroupCommand(cmd)">
+            <el-button size="small" :disabled="!selectedPaths.length"><el-icon><FolderAdd /></el-icon><span>{{ t('git.moveToGroup') }}<template v-if="selectedPaths.length">（{{ selectedPaths.length }}）</template></span></el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item v-for="g in repoGroups" :key="g.id" :command="`g:${g.id}`">{{ g.name }}</el-dropdown-item>
+                <el-dropdown-item command="new" :divided="repoGroups.length > 0">{{ t('git.newGroup') }}</el-dropdown-item>
+                <el-dropdown-item v-if="selectedGroupedFiles.length" command="ungroup" :divided="true">{{ t('git.removeFromGroup') }}</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <el-button size="small" @click="openIgnoredDialog"><el-icon><Hide /></el-icon><span>{{ t('git.ignoredFiles') }}</span></el-button>
           <el-button size="small" @click="promptRemoveTracked"><el-icon><Delete /></el-icon><span>{{ t('git.rmTrackedFile') }}</span></el-button>
         </div>
